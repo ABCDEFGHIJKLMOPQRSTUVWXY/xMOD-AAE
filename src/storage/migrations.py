@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 4
+CURRENT_VERSION = 5
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -248,6 +248,32 @@ CREATE INDEX IF NOT EXISTS idx_attempts_lookup
 CREATE INDEX IF NOT EXISTS idx_jobs_book ON analysis_jobs(book_id, state);
 """
 
+# v5：人工覆盖独立保存（P1-04）。人工选择不再混在 AI 结果里，
+# 清除时能恢复覆盖前的值，且每次变更递增 books.manual_revision。
+_V5_TABLES = """
+CREATE TABLE IF NOT EXISTS manual_overrides (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    value_json TEXT NOT NULL DEFAULT '{}',
+    previous_json TEXT,
+    revision INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'ui',
+    updated_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_manual_overrides_book
+    ON manual_overrides(book_id, target_kind);
+"""
+
+_MANUAL_COLUMNS: list[tuple[str, str, str]] = [
+    (
+        "books",
+        "manual_revision",
+        "ALTER TABLE books ADD COLUMN manual_revision INTEGER NOT NULL DEFAULT 0",
+    ),
+]
+
 _IDENTITY_COLUMNS: list[tuple[str, str, str]] = [
     (
         "books",
@@ -347,7 +373,49 @@ def migrate(conn: sqlite3.Connection) -> int:
         conn.commit()
     if version < 4:
         _migrate_v4(conn)
+    if version < 5:
+        _migrate_v5(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate_v5(conn: sqlite3.Connection) -> int:
+    """人工覆盖表 + 把旧的人工归属登记成覆盖行（来源记 legacy）。"""
+    import json
+
+    conn.executescript(_V5_TABLES)
+    for table, column, ddl in _MANUAL_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+
+    rows = conn.execute(
+        """SELECT c.book_id, c.chapter_index, s.para_index, s.span_index, s.speaker_id
+           FROM segments s JOIN chapters c ON c.id = s.chapter_id
+           WHERE s.speaker_source = 'manual'
+           ORDER BY c.book_id, c.chapter_index, s.para_index, s.span_index"""
+    ).fetchall()
+    counters: dict[str, int] = {}
+    for book_id, chapter_index, para_index, span_index, speaker_id in rows:
+        revision = counters.get(book_id, 0) + 1
+        counters[book_id] = revision
+        target_id = f"ch{chapter_index}:p{para_index}:s{span_index}"
+        conn.execute(
+            """INSERT OR IGNORE INTO manual_overrides
+               (book_id, target_kind, target_id, value_json, previous_json, revision, source)
+               VALUES (?, 'segment_speaker', ?, ?, NULL, ?, 'legacy')""",
+            (
+                book_id,
+                target_id,
+                json.dumps({"character_id": speaker_id}, ensure_ascii=False),
+                revision,
+            ),
+        )
+    for book_id, revision in counters.items():
+        conn.execute(
+            "UPDATE books SET manual_revision = MAX(manual_revision, ?) WHERE id = ?",
+            (revision, book_id),
+        )
+    conn.execute("PRAGMA user_version = 5")
+    conn.commit()
+    return 5
 
 
 def _migrate_v4(conn: sqlite3.Connection) -> int:

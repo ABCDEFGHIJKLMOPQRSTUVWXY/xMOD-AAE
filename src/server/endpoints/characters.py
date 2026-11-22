@@ -106,29 +106,30 @@ async def assign_segment_speaker(
     (source='manual')；人工归属在后续重分析中不会被覆盖。
     """
     store = _require_book(book_id)
+    from services.manual_overrides import ManualOverrideError, ManualOverrideService
     from storage.repository import AnalysisRepository
 
     repo = AnalysisRepository(store.db_path)
     try:
-        row = repo.resolve_segment(book_id, segment_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="找不到该对白分段")
-
+        service = ManualOverrideService(repo)
         if body.mode == "clear":
-            repo.update_segment_attribution(row["id"], None, source="manual")
+            service.clear_speaker(book_id, segment_id)
         elif body.mode == "character":
             if body.characterId is None:
                 raise HTTPException(status_code=400, detail="缺少 characterId")
-            char = repo.get_character(body.characterId)
-            if char is None:
-                raise HTTPException(status_code=404, detail="角色不存在")
-            repo.update_segment_attribution(row["id"], body.characterId, source="manual")
+            try:
+                service.set_speaker(book_id, segment_id, body.characterId)
+            except ManualOverrideError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
         elif body.mode == "new":
             name = (body.name or "").strip()
             if not name:
                 raise HTTPException(status_code=400, detail="角色名不能为空")
             cid = repo.get_or_create_character(book_id, name, canonical_name=name)
-            repo.update_segment_attribution(row["id"], cid, source="manual")
+            try:
+                service.set_speaker(book_id, segment_id, cid)
+            except ManualOverrideError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         repo.close()
 

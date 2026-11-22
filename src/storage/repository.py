@@ -1275,3 +1275,101 @@ class AnalysisRepository(TransactionalStorage):
                ORDER BY e.chunk_id""",
             (book_id, revision_id, chunk_plan_id),
         )
+
+    # ── 人工覆盖（P1-04）────────────────────────────────────────────
+    SEGMENT_SPEAKER = "segment_speaker"
+    CHARACTER_VOICE = "character_voice"
+
+    def get_manual_revision(self, book_id: str) -> int:
+        row = self._one(
+            "SELECT manual_revision FROM books WHERE id = ?", (book_id,)
+        )
+        return int(row["manual_revision"]) if row and row["manual_revision"] else 0
+
+    @atomic
+    def bump_manual_revision(self, book_id: str) -> int:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE books SET manual_revision = COALESCE(manual_revision, 0) + 1 "
+                "WHERE id = ?",
+                (book_id,),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("bump_manual_revision", exc) from exc
+        return self.get_manual_revision(book_id)
+
+    @atomic
+    def save_manual_override(
+        self,
+        book_id: str,
+        target_kind: str,
+        target_id: str,
+        value: dict,
+        previous: dict | None,
+        revision: int,
+        source: str = "ui",
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """INSERT OR REPLACE INTO manual_overrides
+                   (book_id, target_kind, target_id, value_json, previous_json,
+                    revision, source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                (
+                    book_id,
+                    target_kind,
+                    target_id,
+                    json.dumps(value, ensure_ascii=False),
+                    json.dumps(previous, ensure_ascii=False) if previous is not None else None,
+                    revision,
+                    source,
+                ),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("save_manual_override", exc) from exc
+
+    @atomic
+    def delete_manual_override(
+        self, book_id: str, target_kind: str, target_id: str
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "DELETE FROM manual_overrides "
+                "WHERE book_id = ? AND target_kind = ? AND target_id = ?",
+                (book_id, target_kind, target_id),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("delete_manual_override", exc) from exc
+
+    def get_manual_override(
+        self, book_id: str, target_kind: str, target_id: str
+    ) -> dict | None:
+        return self._one(
+            "SELECT * FROM manual_overrides "
+            "WHERE book_id = ? AND target_kind = ? AND target_id = ?",
+            (book_id, target_kind, target_id),
+        )
+
+    def list_manual_overrides(
+        self, book_id: str, target_kind: str | None = None
+    ) -> list[dict]:
+        if target_kind is None:
+            return self._rows(
+                "SELECT * FROM manual_overrides WHERE book_id = ? "
+                "ORDER BY revision",
+                (book_id,),
+            )
+        return self._rows(
+            "SELECT * FROM manual_overrides WHERE book_id = ? AND target_kind = ? "
+            "ORDER BY revision",
+            (book_id, target_kind),
+        )
