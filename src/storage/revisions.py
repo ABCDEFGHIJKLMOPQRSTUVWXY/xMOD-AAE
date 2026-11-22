@@ -593,6 +593,43 @@ def _latest_legacy_revision(conn: sqlite3.Connection, book_id: str) -> str | Non
 # ── 查询（P2-03 按章读取复用）──────────────────────────────────────
 
 
+def ensure_chunk_plan(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    config: dict,
+    planner_version: str = "planner-v1",
+) -> dict:
+    """登记（或取回）一份切块计划；同配置同一个 plan_id，改配置即新计划。"""
+    config_hash = identity.config_hash(config)
+    chunk_plan_id = identity.plan_id_for(book_id, revision_id, config_hash)
+    existing = conn.execute(
+        "SELECT chunk_plan_id FROM chunk_plans WHERE chunk_plan_id = ?",
+        (chunk_plan_id,),
+    ).fetchone()
+    if existing:
+        return {
+            "chunk_plan_id": chunk_plan_id,
+            "created": False,
+            "config_hash": config_hash,
+        }
+    conn.execute(
+        """INSERT OR IGNORE INTO chunk_plans
+           (chunk_plan_id, book_id, revision_id, planner_version, config_json,
+            config_hash)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            chunk_plan_id,
+            book_id,
+            revision_id,
+            planner_version,
+            json.dumps(config, sort_keys=True, ensure_ascii=False),
+            config_hash,
+        ),
+    )
+    return {"chunk_plan_id": chunk_plan_id, "created": True, "config_hash": config_hash}
+
+
 def list_chapters(conn: sqlite3.Connection, revision_id: str) -> list[dict]:
     return [
         dict(row)

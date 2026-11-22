@@ -152,6 +152,9 @@ def publish_prepared(
             job_id=baseline.job_id,
             input_fingerprint=_text_fingerprint(prepared),
             analyzer_version=prepared.analyzer_version,
+            budget_json=json.dumps(
+                getattr(prepared, "metadata", {}) or {}, ensure_ascii=False, sort_keys=True
+            ),
         )
 
         # 阶段记录先写：哪怕校验失败，分析/解析/校验发生在哪一步也要留痕

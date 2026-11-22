@@ -1091,6 +1091,17 @@ class AnalysisRepository(TransactionalStorage):
     ) -> list[dict]:
         return revisions.list_pending(self._connect(), book_id, revision_id)
 
+    @atomic
+    def ensure_chunk_plan(self, book_id: str, revision_id: str, config: dict) -> dict:
+        conn = self._connect()
+        try:
+            result = revisions.ensure_chunk_plan(conn, book_id, revision_id, config)
+            self._commit(conn)
+            return result
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("ensure_chunk_plan", exc) from exc
+
     def get_reading_revision(self, book_id: str) -> dict | None:
         """读侧当前修订（reading_revision_id 优先，回退 current_revision_id）。"""
         return revisions.get_reading_revision(self._connect(), book_id)
@@ -1212,6 +1223,7 @@ class AnalysisRepository(TransactionalStorage):
         prompt_version: str = "",
         analyzer_version: str = "",
         error_code: str | None = None,
+        budget_json: str = "",
     ) -> int:
         """追加一次尝试；attempt_no 在同块内自增，绝不覆盖历史。"""
         conn = self._connect()
@@ -1229,8 +1241,8 @@ class AnalysisRepository(TransactionalStorage):
                 """INSERT INTO analysis_attempts
                    (job_id, book_id, revision_id, chunk_plan_id, chunk_id, attempt_no,
                     input_fingerprint, model_name, prompt_version, analyzer_version,
-                    candidate_json, verdict, error_code)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    candidate_json, verdict, error_code, budget_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     job_id,
                     book_id,
@@ -1245,6 +1257,7 @@ class AnalysisRepository(TransactionalStorage):
                     candidate_json,
                     verdict,
                     error_code,
+                    budget_json,
                 ),
             )
             self._commit(conn)

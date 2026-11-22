@@ -62,6 +62,8 @@ class PreparedChunk:
     context: Any = None
     analyzer_version: str = ""
     manual_revision: int = 0
+    #: 本次请求的预算明细、估算/实测 token、尝试次数、计划指纹（P2-04）。
+    metadata: dict = field(default_factory=dict)
     outcome: Any = None
 
     @property

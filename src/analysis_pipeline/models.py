@@ -100,6 +100,8 @@ class ContextWindow:
     recent_dialogue: list[str] = field(default_factory=list)
     retrieved_memory: list[str] = field(default_factory=list)
     manual_attributions: list[str] = field(default_factory=list)
+    #: 预算分配明细（P2-04）：total/必要/正文/弹性/估算 token。None 表示未规划。
+    budget: dict | None = None
 
 
 @dataclass

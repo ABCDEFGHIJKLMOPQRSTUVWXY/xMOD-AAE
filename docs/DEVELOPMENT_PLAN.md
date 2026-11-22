@@ -197,7 +197,7 @@ M1 验收：候选计算、持久任务、人工覆盖与原子提交联通；�
 
 ### P2-04 统一 LLM 请求预算与切块计划
 
-- 状态：待开始；主责：后端；规模：L；依赖：P2-02、P1-03。
+- 状态：完成（2026-11-22，`src/analysis_pipeline/budget.py` + `ContextBuilder` 重写 + 迁移 v9（`analysis_attempts.budget_json`）+ 计划登记；交付 `tests/test_budget_plan.py`（17 条）与重写的 `tests/test_context_builder.py`（11 条）。预算语义改为「总预算 = 输出预留 + 可用额度」，可用额度按「必要上下文（人工约束/活跃角色/场景/叙事状态/近期对白）→ 正文 → 弹性上下文（previous 1/2、next 1/4、memory 1/4）」分配；正文或必要部分超预算抛 `BudgetError`（旧「正文超预算即清空全部上下文」的路径已删除，`test_chunk_alone_exceeds_budget_raises_instead_of_clearing` 固定这条）。切块计划指纹覆盖模型/提示词/分析器/切块/预算/token 系数，任一变化得到新 `chunk_plan_id`；`analysis_jobs` 入口登记计划。估算 token 记在 attempt 的 `budget_json.estimated_prompt_tokens`，实测用量记 `budget_json.actual_usage`（网关没返回就 null，不伪造）。**未做**：按新计划重跑/复用判定属于 P2-06）；主责：后端；规模：L；依赖：P2-02、P1-03。
 - 范围：`context_builder.py`、`chunk_builder.py`、`analyzer.py`、LLM 客户端与配置。
 - 实施：预算覆盖最终请求和输出预留；先保留人工约束/角色/近期对白，再分配正文；预算不足缩小正文，必要部分超限明确失败；配置变化生成新计划；统一超时和有界错误/格式重试。
 - 交付：预算明细、计划指纹、适配现有 Ollama/云端协议的客户端结果模型。

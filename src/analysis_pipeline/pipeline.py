@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, replace
 
+from analysis_pipeline import budget as budget_module
 from analysis_pipeline import scene_detector
 from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, Analyzer
+from analysis_pipeline.budget import BudgetError, estimate_tokens
 from analysis_pipeline.candidates import (
     PreparedChunk,
     ResolutionPreview,
@@ -93,6 +95,7 @@ class AnalysisPipeline:
         scene_confidence_threshold: float = 0.6,
         timeout_sec: float = 120.0,
         create_threshold: float = 0.8,
+        plan_config: dict | None = None,
     ):
         self.repo = repo
         self.chunk_target_size = chunk_target_size
@@ -101,6 +104,11 @@ class AnalysisPipeline:
         self.overlap_size = overlap_size
         self.scene_confidence_threshold = scene_confidence_threshold
         self.create_threshold = create_threshold
+        #: 切块/预算/模型/提示词的全集；变化即换计划（P2-04）。
+        self.plan_config = dict(plan_config or {})
+        self.plan_fingerprint = (
+            budget_module.plan_fingerprint(self.plan_config) if self.plan_config else ""
+        )
         self.analyzer = Analyzer(
             call_llm or (lambda *a, **k: None), timeout_sec=timeout_sec
         )
@@ -155,6 +163,15 @@ class AnalysisPipeline:
         manual = self._manual_attributions(book_id, chunk)
         if manual:
             context = replace(context, manual_attributions=manual)
+            if context.budget:
+                # 人工约束是提示词里的必要部分：追加后必须仍在预算内（P2-04）。
+                budget_module.assert_request_fits(
+                    context.budget,
+                    estimate_tokens(
+                        "\n".join(manual),
+                        float(context.budget.get("token_per_char", 1.0)),
+                    ),
+                )
 
         raw = self.analyzer.analyze_chunk(context, marked_text, segment_list)
         stages.append(StageRecord("analyze"))
@@ -234,6 +251,16 @@ class AnalysisPipeline:
             context=context,
             analyzer_version=f"{ANALYZER_VERSION}/{PROMPT_VERSION}",
             manual_revision=self.repo.get_manual_revision(book_id),
+            metadata={
+                "budget": context.budget or {},
+                "estimated_prompt_tokens": (context.budget or {}).get(
+                    "estimated_prompt_tokens", 0
+                ),
+                "actual_usage": self.analyzer.last_usage,
+                "attempts": self.analyzer.last_attempts,
+                "plan_fingerprint": self.plan_fingerprint,
+                "manual_attribution_count": len(manual),
+            },
         )
 
         validation = Validator(

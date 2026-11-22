@@ -109,6 +109,7 @@ def make_llm_caller(settings: dict[str, str]) -> Callable:
             timeout_sec=timeout_sec,
         )
 
+    call.last_usage = lambda: getattr(analyzer, "last_usage", None)
     return call
 
 
@@ -131,6 +132,10 @@ class Analyzer:
         self._call_llm = call_llm
         self._timeout_sec = timeout_sec
         self._system_prompt = system_prompt
+        #: 最近一次调用实测用量（网关返回才有；与预算估算分开记录）。
+        self.last_usage: dict | None = None
+        #: 最近一次调用的实际尝试次数（格式自纠错会到 2）。
+        self.last_attempts: int = 0
 
     def analyze_chunk(
         self,
@@ -148,6 +153,7 @@ class Analyzer:
             context, marked_text, segment_list
         )
         messages: list[dict] = [{"role": "user", "content": user_content}]
+        self.last_attempts = 1
         result = self._call_llm(
             messages,
             system_prompt=self._system_prompt,
@@ -159,6 +165,7 @@ class Analyzer:
                 "[Analyzer] no parseable JSON; retrying once with correction",
                 file=__import__("sys").stderr,
             )
+            self.last_attempts = 2
             result = self._call_llm(
                 [
                     {"role": "user", "content": user_content},
@@ -168,9 +175,21 @@ class Analyzer:
                 system_prompt=self._system_prompt,
                 timeout_sec=self._timeout_sec,
             )
+        self.last_usage = self._read_usage()
         if not isinstance(result, dict):
             return None
         return self._normalize(result, {s["segment_id"] for s in segment_list})
+
+    def _read_usage(self) -> dict | None:
+        """调用方若带上 last_usage() 就取实测用量；没有返回 None，不伪造。"""
+        getter = getattr(self._call_llm, "last_usage", None)
+        if not callable(getter):
+            return None
+        try:
+            usage = getter()
+        except Exception:
+            return None
+        return usage if isinstance(usage, dict) and usage else None
 
     def _normalize(self, raw: dict, known_segment_ids: set[str]) -> dict:
         """最小结构归一：类型兜底，**不丢弃**清单外的 segment_id。

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 8
+CURRENT_VERSION = 9
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -390,6 +390,15 @@ CREATE INDEX IF NOT EXISTS idx_revision_segment_map_to
     ON revision_segment_map(book_id, to_revision_id, to_chapter);
 """
 
+# v9：attempt 记录本次请求的预算明细与估算/实测 token（P2-04）。
+_ATTEMPT_COLUMNS: list[tuple[str, str, str]] = [
+    (
+        "analysis_attempts",
+        "budget_json",
+        "ALTER TABLE analysis_attempts ADD COLUMN budget_json TEXT NOT NULL DEFAULT ''",
+    ),
+]
+
 _V8_COLUMNS: list[tuple[str, str, str]] = [
     (
         "books",
@@ -539,6 +548,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v7(conn)
     if version < 8:
         _migrate_v8(conn)
+    if version < 9:
+        _migrate_v9(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -554,6 +565,14 @@ def _migrate_v7(conn: sqlite3.Connection) -> int:
     """规范修订结构、映射结果、待确认队列与人工覆盖绑定（P2-02）。"""
     conn.executescript(_V7_TABLES)
     conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+
+
+def _migrate_v9(conn: sqlite3.Connection) -> int:
+    """attempt 预算明细列（P2-04）。"""
+    for table, column, ddl in _ATTEMPT_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+    conn.execute("PRAGMA user_version = 9")
     conn.commit()
 
 

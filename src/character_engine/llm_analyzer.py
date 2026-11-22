@@ -40,6 +40,7 @@ _JSON_ARRAY_RE = re.compile(r"\[[\s\S]*\]", re.MULTILINE)
 
 class LLMAnalyzer:
     def __init__(self, settings: dict[str, str]):
+        self.last_usage: dict | None = None
         self._settings = settings
         self._ollama_available: bool | None = None
         self._client: httpx.Client | None = None
@@ -143,6 +144,7 @@ class LLMAnalyzer:
             )
             resp.raise_for_status()
             data = resp.json()
+            self.last_usage = self._usage_from(data)
             content = data.get("message", {}).get("content", "")
             return self._parse_json_response(content)
         except Exception as exc:
@@ -180,6 +182,7 @@ class LLMAnalyzer:
             )
             resp.raise_for_status()
             data = resp.json()
+            self.last_usage = self._usage_from(data)
             content = ""
             if "choices" in data and len(data["choices"]) > 0:
                 content = data["choices"][0].get("message", {}).get("content", "")
@@ -213,6 +216,28 @@ class LLMAnalyzer:
             print(f"[LLMAnalyzer] Cloud API (json mode) failed: {exc}", file=sys.stderr)
             return None
         return self._parse_json_response(content)
+
+    @staticmethod
+    def _usage_from(data: dict) -> dict | None:
+        """把云端 usage / Ollama eval_count 归一到同一组名字；没有则 None。"""
+        if not isinstance(data, dict):
+            return None
+        usage = data.get("usage") or {}
+        if usage:
+            return {
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            }
+        prompt = data.get("prompt_eval_count")
+        completion = data.get("eval_count")
+        if prompt is None and completion is None:
+            return None
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": (prompt or 0) + (completion or 0),
+        }
 
     def _parse_json_response(self, text: str) -> dict | list | None:
         if not text:

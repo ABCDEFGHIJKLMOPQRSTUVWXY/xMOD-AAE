@@ -11,7 +11,8 @@ import json
 import re
 import sys
 
-from analysis_pipeline.analyzer import make_llm_caller
+from analysis_pipeline import budget as budget_api
+from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, make_llm_caller
 from analysis_pipeline.context_builder import ContextBuilder
 from analysis_pipeline.models import NarrativeState
 from analysis_pipeline.pipeline import AnalysisPipeline
@@ -103,8 +104,9 @@ class AnalysisService:
 
         _V2_KEYS = (
             "chunk_target_size", "chunk_min_size", "chunk_max_size",
-            "overlap_size", "budget_tokens", "token_per_char",
-            "active_character_limit", "llm_timeout_sec", "confidence_threshold",
+            "overlap_size", "budget_tokens", "output_reserve_tokens",
+            "token_per_char", "active_character_limit", "llm_timeout_sec",
+            "confidence_threshold",
         )
         overrides = {
             k: pipeline_kwargs.pop(k) for k in list(pipeline_kwargs) if k in _V2_KEYS
@@ -114,7 +116,15 @@ class AnalysisService:
         max_size = overrides.get("chunk_max_size", v2_int("chunk_max_size", 6500))
         overlap = overrides.get("overlap_size", v2_int("overlap_size", 500))
         timeout = overrides.get("llm_timeout_sec", v2_float("llm_timeout_sec", 120.0))
-        budget = overrides.get("budget_tokens", v2_int("budget_tokens", 2000))
+        budget = overrides.get(
+            "budget_tokens", v2_int("budget_tokens", budget_api.DEFAULT_REQUEST_BUDGET_TOKENS)
+        )
+        output_reserve = overrides.get(
+            "output_reserve_tokens",
+            v2_int(
+                "output_reserve_tokens", budget_api.DEFAULT_OUTPUT_RESERVE_TOKENS
+            ),
+        )
         token_per_char = overrides.get(
             "token_per_char", v2_float("token_per_char", 1.0)
         )
@@ -125,6 +135,19 @@ class AnalysisService:
             "confidence_threshold", v2_float("confidence_threshold", 0.8)
         )
 
+        plan_config = budget_api.plan_config(
+            model=str(settings.get("llm_model", "")),
+            prompt_version=PROMPT_VERSION,
+            analyzer_version=ANALYZER_VERSION,
+            chunk_target_size=target,
+            chunk_min_size=min_size,
+            chunk_max_size=max_size,
+            overlap_size=overlap,
+            budget_tokens=budget,
+            output_reserve_tokens=output_reserve,
+            token_per_char=token_per_char,
+            active_character_limit=char_limit,
+        )
         pipeline = AnalysisPipeline(
             repo,
             call_llm=make_llm_caller(settings),
@@ -134,17 +157,20 @@ class AnalysisService:
             overlap_size=overlap,
             timeout_sec=timeout,
             create_threshold=create_threshold,
+            plan_config=plan_config,
         )
         builder = ContextBuilder(
             budget_tokens=budget,
             token_per_char=token_per_char,
             overlap_size=overlap,
             active_character_limit=char_limit,
+            output_reserve_tokens=output_reserve,
         )
         service = cls(store, repo, pipeline, builder)
         service.active_character_limit = char_limit
         service.memory_wake_window = v2_int("memory_wake_window", 5)
         service.llm_model = str(settings.get("llm_model", ""))
+        service.plan_config = plan_config
         return service
 
     # ── 书籍解析 ───────────────────────────────────────────────────
@@ -186,6 +212,12 @@ class AnalysisService:
             （UI 侧当前不使用）。
         """
         self.parse_book(book_id)
+        # P2-04：把本次切块/预算/模型/提示词登记成一条切块计划；配置变化会得到
+        # 新的 chunk_plan_id，旧结果不能按旧计划复用（复用规则在 P2-06）。
+        identity = self.repo.get_book_identity(book_id) or {}
+        revision_id = identity.get("current_revision_id")
+        if revision_id and getattr(self, "plan_config", None):
+            self.repo.ensure_chunk_plan(book_id, revision_id, self.plan_config)
         chunks = self.pipeline.build_chunks(book_id)
         total = len(chunks)
         if total == 0:

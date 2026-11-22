@@ -78,6 +78,14 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **说话人归属**：`revision_segment_map` 记录已接受的旧坐标 → 新坐标映射（只记 `exact`/`mapped`，歧义不记）；读侧按章 JOIN 旧 `segments.speaker_id`，再用 `manual_override_bindings` 覆盖（人工优先）。
 - **失败口径**：规范修订缺文本时抛 `FileNotFoundError`，**不回退**解析原文件——回退会让「按章读取已生效」的结论在坏数据上静默变成假象。
 
+### 2.3 请求预算与切块计划（P2-04）
+
+- **预算口径**：`总预算 = 输出预留 + 可用额度`。可用额度按「必要上下文 → 正文 → 弹性上下文」分配。`budget_tokens` 从此是**总请求预算**（默认 12000），不再是「上下文额度」；旧值 2000 只够给上下文，会让 5000 字的块永远超限。
+- **必要上下文**：人工归属约束、活跃角色、当前场景、叙事状态、近期对白。它们与正文一起超预算时抛 `BudgetError`；**禁止**用「清空上下文」换通过。
+- **弹性上下文**：previous 取 1/2、next 取 1/4、memory 取 1/4 的剩余额度；memory 从末端丢、previous 从头部裁、next 从尾部裁。
+- **计划指纹**：`plan_config` 覆盖 model / prompt_version / analyzer_version / 三个切块尺寸 / overlap / budget / output_reserve / token_per_char / active_character_limit。`config_hash` 相同才复用同一 `chunk_plan_id`；任一变化即新计划（复用判定在 P2-06）。
+- **估算与实测分开**：attempt 的 `budget_json` 里 `estimated_prompt_tokens` 是组装后的估算，`actual_usage` 只在网关真的返回 usage 时填写（云端 `usage` / Ollama `prompt_eval_count`），否则为 null。两种数字不得互相替代。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：
