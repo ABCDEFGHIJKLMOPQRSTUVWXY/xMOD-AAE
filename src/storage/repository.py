@@ -1148,6 +1148,33 @@ class AnalysisRepository(TransactionalStorage):
             self._rollback(conn)
             raise RepositoryWriteError("ensure_chunk_plan", exc) from exc
 
+    @atomic
+    def mark_stale_chunks(
+        self,
+        book_id: str,
+        revision_id: str,
+        chunk_plan_id: str,
+        chunk_ids: list[str],
+        reason: str,
+    ) -> int:
+        conn = self._connect()
+        try:
+            marked = revisions.mark_stale_chunks(
+                conn, book_id, revision_id, chunk_plan_id, chunk_ids, reason
+            )
+            self._commit(conn)
+            return marked
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("mark_stale_chunks", exc) from exc
+
+    def list_stale_chunks(
+        self, book_id: str, revision_id: str, chunk_plan_id: str
+    ) -> list[dict]:
+        return revisions.list_stale_chunks(
+            self._connect(), book_id, revision_id, chunk_plan_id
+        )
+
     def get_reading_revision(self, book_id: str) -> dict | None:
         """读侧当前修订（reading_revision_id 优先，回退 current_revision_id）。"""
         return revisions.get_reading_revision(self._connect(), book_id)

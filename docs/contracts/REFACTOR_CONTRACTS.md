@@ -93,6 +93,13 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **记忆与关系按来源有效性过滤**：必须 `JOIN effective_chunk_results` 且 `(revision_id, chunk_plan_id, attempt_id)` 三者与来源完全一致，同时 `source_chunk_sequence <= 当前块`。重新发布、换计划、换修订、失败未发布都会让旧来源自动失效——数据不删除，只是不再进入上下文。
 - **旧知识默认不注入**：迁移 v10 之前的记忆没有 revision/plan/attempt 来源，回填不到就保持为空；这类行不参与新分析的检索。
 
+### 2.5 复用判定与重分析范围（P2-06）
+
+- **复用要证明**：attempt 的 `input_fingerprint`（v2）= hash(chunk 文本, 人工修订号, revision_id, chunk_plan_id, 计划指纹)。只有「有效指针指向该 attempt」且「指纹完全相等」且「未标 stale」才复用；任何一项缺失或不等都重跑。v1 指纹（仅 chunk/文本/人工修订）与 v2 永不相等。
+- **重分析范围**：`plan_reanalysis(chunks, direct_targets, propagation_cap)` 返回 (要重跑, 要标 stale, 是否截断)。直接命中块**一律重跑**（相距多远都不丢）；传播从最早命中块起最多 `propagation_cap` 块；截断点之后的非直接命中块标 stale。
+- **stale 的语义**：`stale_chunk_marks(book_id, revision_id, chunk_plan_id, chunk_id)`。旧结果仍可阅读，但不再作为检索输入、也不允许按旧指纹复用；该块重新发布时标记自动删除。
+- **任务完成口径**：出现 stale 或被截断 → 任务状态 `partial`（不是 `completed`），消息里给出 stale 数量；前端只认识旧 `state=done` 时由 `phase` 区分。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：

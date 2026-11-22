@@ -150,7 +150,8 @@ def publish_prepared(
             verdict=status,
             candidate_json=json.dumps(prepared.raw or {}, ensure_ascii=False),
             job_id=baseline.job_id,
-            input_fingerprint=_text_fingerprint(prepared),
+            input_fingerprint=getattr(prepared, "input_fingerprint", "")
+            or _text_fingerprint(prepared),
             analyzer_version=prepared.analyzer_version,
             budget_json=json.dumps(
                 getattr(prepared, "metadata", {}) or {}, ensure_ascii=False, sort_keys=True

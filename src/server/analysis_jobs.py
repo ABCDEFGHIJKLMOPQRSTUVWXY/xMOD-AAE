@@ -115,7 +115,15 @@ class DefaultJobPublisher:
                 raise JobCancelled()
 
             self.apply_results(job.book_id, profiles, deps)
-            return max(result_count, len(profiles))
+            summary = getattr(service, "last_run_summary", {}) or {}
+            # P2-06：达到传播/费用上限时不报全书完成，交给任务层落 partial。
+            return {
+                "result_count": max(result_count, len(profiles)),
+                "partial": bool(summary.get("partial")),
+                "stale": int(summary.get("stale", 0) or 0),
+                "processed": int(summary.get("processed", 0) or 0),
+                "reused": int(summary.get("reused", 0) or 0),
+            }
         finally:
             repo.close()
 
@@ -424,7 +432,7 @@ class AnalysisJobManager:
         self._emit_status(job)
 
         try:
-            result_count = self._publisher.run(
+            outcome = self._publisher.run(
                 job=job,
                 deps=deps,
                 progress=lambda cur, total, message: self._progress(
@@ -432,9 +440,20 @@ class AnalysisJobManager:
                 ),
                 cancel_check=lambda: self.cancel_check(job),
             )
-            job.result_count = int(result_count or 0)
+            if not isinstance(outcome, dict):
+                outcome = {"result_count": outcome}
+            job.result_count = int(outcome.get("result_count") or 0)
             if self.cancel_check(job):
                 self._finish(job, "cancelled")
+            elif outcome.get("partial"):
+                self._finish(
+                    job,
+                    "partial",
+                    message=(
+                        f"分析部分完成：{job.result_count} 个角色，"
+                        f"{int(outcome.get('stale') or 0)} 块标记 stale"
+                    ),
+                )
             else:
                 self._finish(
                     job, "completed", message=f"角色分析完成：{job.result_count} 个角色"

@@ -12,6 +12,7 @@ import re
 import sys
 
 from analysis_pipeline import budget as budget_api
+from analysis_pipeline import reuse as reuse_policy
 from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, make_llm_caller
 from analysis_pipeline.context_builder import ContextBuilder
 from analysis_pipeline.models import NarrativeState
@@ -29,6 +30,44 @@ _PARA_SPLIT_RE = re.compile(r"\n\s*\n")
 # §25 局部重分析的范围传播上限（chunk 数）：命中位置过靠前时，避免把整本
 # 书的后续全部重跑；200 足以覆盖常规单章/单段修正的影响范围。
 _DEFAULT_MAX_PROPAGATE = 200
+
+
+def plan_reanalysis(
+    chunks: list,
+    direct_targets: set[str],
+    propagation_cap: int | None = None,
+) -> tuple[set[str], list[str], bool]:
+    """规划一次重分析的范围。
+
+    返回 (要重跑的 chunk, 要标 stale 的 chunk, 是否被上限截断)。
+
+    - 直接命中块一律重跑，不管离得多远（相距远的多个目标不能漏）；
+    - 传播从最早命中块起到 propagation_cap 块为止（费用/范围上限）；
+    - 截断点之后、又不在直接命中里的块：旧结果保留可读，但标 stale，
+      不再作为新分析的检索输入、也不允许按旧指纹复用。
+    """
+    if not direct_targets:
+        return set(), [], False
+    earliest = min(
+        chunk.sequence for chunk in chunks if chunk.chunk_id in direct_targets
+    )
+    targets = set(direct_targets)
+    if not propagation_cap or propagation_cap <= 0:
+        limit = len(chunks)
+    else:
+        limit = earliest + int(propagation_cap)
+    targets.update(
+        chunk.chunk_id
+        for chunk in chunks
+        if earliest <= chunk.sequence < limit
+    )
+    truncated = limit < len(chunks)
+    stale = [
+        chunk.chunk_id
+        for chunk in chunks
+        if chunk.sequence >= limit and chunk.chunk_id not in targets
+    ]
+    return targets, stale, truncated
 
 
 def parse_book_text(text: str) -> list[dict]:
@@ -231,8 +270,12 @@ class AnalysisService:
         if version_id is None:
             version_id = version_manager.create(model_name=self.llm_model)
 
-        processed = set() if force else self.repo.get_done_chunks(book_id)
+        # P2-06：复用与否由完整输入指纹决定，而不是「这块曾经成功过」。
+        plan_fingerprint = getattr(self.pipeline, "plan_fingerprint", "")
+        manual_revision = self.repo.get_manual_revision(book_id)
         done_count = 0
+        reused_count = 0
+        processed_count = 0
 
         from analysis_pipeline.memory_manager import MemoryManager
 
@@ -244,11 +287,30 @@ class AnalysisService:
         )
 
         for idx, chunk in enumerate(chunks):
-            if chunk.chunk_id in processed:
-                done_count += 1
-                continue
             if cancel_event is not None and cancel_event.is_set():
                 break
+            if not force:
+                fingerprint = reuse_policy.expected_fingerprint(
+                    chunk,
+                    revision_id=revision_id or "",
+                    chunk_plan_id=current_plan_id or "",
+                    plan_fingerprint=plan_fingerprint,
+                    manual_revision=manual_revision,
+                )
+                if (
+                    reuse_policy.reusable_attempt(
+                        self.repo,
+                        book_id=book_id,
+                        revision_id=revision_id or "",
+                        chunk_plan_id=current_plan_id or "",
+                        chunk_id=chunk.chunk_id,
+                        fingerprint=fingerprint,
+                    )
+                    is not None
+                ):
+                    done_count += 1
+                    reused_count += 1
+                    continue
 
             state = self._load_narrative_state(book_id)
             active_scene = self._load_active_scene(book_id)
@@ -289,6 +351,7 @@ class AnalysisService:
                 chunk, context, version_id=version_id, job_context=job_context
             )
             done_count += 1
+            processed_count += 1
             memory_manager.after_chunk(
                 chunk.sequence,
                 memory.active_ids() + state.active_characters,
@@ -296,6 +359,13 @@ class AnalysisService:
 
         version_manager.finish(version_id)
         profiles = self._build_profiles(book_id)
+        self.last_run_summary = {
+            "kind": "full",
+            "processed": processed_count,
+            "reused": reused_count,
+            "stale": 0,
+            "partial": False,
+        }
         return profiles, []
 
     def _load_narrative_state(self, book_id: str) -> NarrativeState:
@@ -395,9 +465,21 @@ class AnalysisService:
         # 状态，而后续 chunk 的对白（尤其连续对白「他 / 嗯 / 怎么了」）以及
         # 跨 chunk 的最近对白都依赖前文。只重跑命中块会让后文停留在旧归属上，
         # 因此把「首个命中块之后」的全部 chunk 纳入范围，按时序顺序重跑。
-        targets = self._propagate_targets(
-            chunks, targets, max_propagate=max_propagate_after
+        targets, stale_ids, truncated = plan_reanalysis(
+            chunks, targets, propagation_cap=max_propagate_after
         )
+        identity = self.repo.get_book_identity(book_id) or {}
+        revision_id = identity.get("current_revision_id")
+        current_plan_id = identity.get("current_chunk_plan_id")
+        stale_marked = 0
+        if stale_ids and revision_id and current_plan_id:
+            stale_marked = self.repo.mark_stale_chunks(
+                book_id,
+                revision_id,
+                current_plan_id,
+                stale_ids,
+                "propagation_limit",
+            )
 
         from analysis_pipeline.memory_manager import MemoryManager
         from analysis_pipeline.version_manager import VersionManager
@@ -412,9 +494,6 @@ class AnalysisService:
             active_character_limit=self.active_character_limit,
             wake_window=self.memory_wake_window,
         )
-        identity = self.repo.get_book_identity(book_id) or {}
-        revision_id = identity.get("current_revision_id")
-        current_plan_id = identity.get("current_chunk_plan_id")
         reanalyzed: list[str] = []
         for idx, chunk in enumerate(chunks):
             if chunk.chunk_id not in targets:
@@ -463,6 +542,15 @@ class AnalysisService:
             )
             reanalyzed.append(chunk.chunk_id)
         version_manager.finish(version_id)
+        # 达到上限就不报「全书完成」：partial + stale 数量一起交给任务层。
+        self.last_run_summary = {
+            "kind": "reanalyze",
+            "processed": len(reanalyzed),
+            "reused": 0,
+            "stale": stale_marked,
+            "partial": bool(stale_marked or truncated),
+            "truncated": bool(truncated),
+        }
         return reanalyzed
 
     def _propagate_targets(
@@ -478,22 +566,10 @@ class AnalysisService:
             max_propagate: 传播上限（chunk 数）。命中位置过靠前时避免把整本
                 书都重跑一遍；超限则保留命中块 + 紧邻的 ``max_propagate`` 块。
         """
-        earliest: int | None = None
-        for chunk in chunks:
-            if chunk.chunk_id in targets:
-                if earliest is None or chunk.sequence < earliest:
-                    earliest = chunk.sequence
-        if earliest is None:
-            return targets
-        limit = (
-            len(chunks)
-            if not max_propagate or max_propagate <= 0
-            else earliest + max_propagate
+        propagated, _stale, _truncated = plan_reanalysis(
+            chunks, targets, propagation_cap=max_propagate
         )
-        for chunk in chunks:
-            if earliest <= chunk.sequence < limit:
-                targets.add(chunk.chunk_id)
-        return targets
+        return propagated
 
     def _load_narrative_state_before(
         self, book_id: str, chunk

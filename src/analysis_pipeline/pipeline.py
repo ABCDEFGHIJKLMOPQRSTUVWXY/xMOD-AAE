@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass, replace
 
 from analysis_pipeline import budget as budget_module
+from analysis_pipeline import reuse as reuse_policy
 from analysis_pipeline import scene_detector
 from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, Analyzer
 from analysis_pipeline.budget import BudgetError, estimate_tokens
@@ -235,6 +236,16 @@ class AnalysisPipeline:
             scene.chapter_index = chunk.chapter_index
             scenes.append(scene)
 
+        identity = self.repo.get_book_identity(book_id) or {}
+        manual_revision = self.repo.get_manual_revision(book_id)
+        input_fingerprint = reuse_policy.expected_fingerprint(
+            chunk,
+            revision_id=identity.get("current_revision_id") or "",
+            chunk_plan_id=identity.get("current_chunk_plan_id") or "",
+            plan_fingerprint=self.plan_fingerprint,
+            manual_revision=manual_revision,
+        )
+
         prepared = PreparedChunk(
             chunk_id=chunk.chunk_id,
             book_id=book_id,
@@ -250,7 +261,8 @@ class AnalysisPipeline:
             chunk=chunk,
             context=context,
             analyzer_version=f"{ANALYZER_VERSION}/{PROMPT_VERSION}",
-            manual_revision=self.repo.get_manual_revision(book_id),
+            manual_revision=manual_revision,
+            input_fingerprint=input_fingerprint,
             metadata={
                 "budget": context.budget or {},
                 "estimated_prompt_tokens": (context.budget or {}).get(
@@ -372,6 +384,18 @@ class AnalysisPipeline:
             )
         new_state = state_manager.update(chunk, prepared.context, result)
         state_manager.persist(prepared.chunk_id, new_state)
+
+        if revision_id and chunk_plan_id:
+            # 新结果发布后该块的 stale 标记消失（旧结果已被替换）。
+            from storage import revisions as revision_store
+
+            revision_store.clear_stale_chunk(
+                self.repo._connect(),
+                book_id,
+                revision_id,
+                chunk_plan_id,
+                prepared.chunk_id,
+            )
 
     def publish_chunk(self, prepared: PreparedChunk, version_id: int | None = None, baseline=None):
         """单块原子发布（P1-06）：一个事务，基线在事务内复核。"""

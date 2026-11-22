@@ -630,6 +630,60 @@ def ensure_chunk_plan(
     return {"chunk_plan_id": chunk_plan_id, "created": True, "config_hash": config_hash}
 
 
+def mark_stale_chunks(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    chunk_plan_id: str,
+    chunk_ids: list[str],
+    reason: str,
+) -> int:
+    """标记「旧结果仍在但不能再当输入」的块（重分析传播被截断时）。"""
+    marked = 0
+    for chunk_id in chunk_ids:
+        conn.execute(
+            """INSERT OR REPLACE INTO stale_chunk_marks
+               (book_id, revision_id, chunk_plan_id, chunk_id, reason)
+               VALUES (?, ?, ?, ?, ?)""",
+            (book_id, revision_id, chunk_plan_id, chunk_id, reason),
+        )
+        marked += 1
+    return marked
+
+
+def clear_stale_chunk(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    chunk_plan_id: str,
+    chunk_id: str,
+) -> None:
+    """块被重新发布后，它的 stale 标记随之消失。"""
+    conn.execute(
+        """DELETE FROM stale_chunk_marks
+           WHERE book_id = ? AND revision_id = ? AND chunk_plan_id = ?
+             AND chunk_id = ?""",
+        (book_id, revision_id, chunk_plan_id, chunk_id),
+    )
+
+
+def list_stale_chunks(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    chunk_plan_id: str,
+) -> list[dict]:
+    return [
+        dict(row)
+        for row in conn.execute(
+            """SELECT * FROM stale_chunk_marks
+               WHERE book_id = ? AND revision_id = ? AND chunk_plan_id = ?
+               ORDER BY chunk_id""",
+            (book_id, revision_id, chunk_plan_id),
+        ).fetchall()
+    ]
+
+
 def list_chapters(conn: sqlite3.Connection, revision_id: str) -> list[dict]:
     return [
         dict(row)

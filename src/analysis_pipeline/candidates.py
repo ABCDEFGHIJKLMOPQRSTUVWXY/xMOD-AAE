@@ -64,6 +64,8 @@ class PreparedChunk:
     manual_revision: int = 0
     #: 本次请求的预算明细、估算/实测 token、尝试次数、计划指纹（P2-04）。
     metadata: dict = field(default_factory=dict)
+    #: 完整输入指纹（P2-06）：文本 + 人工修订 + 修订 + 计划 + 计划指纹。
+    input_fingerprint: str = ""
     outcome: Any = None
 
     @property

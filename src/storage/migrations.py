@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 10
+CURRENT_VERSION = 11
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -391,6 +391,22 @@ CREATE INDEX IF NOT EXISTS idx_revision_segment_map_to
 """
 
 
+
+# v11：重分析截断后的 stale 标记（P2-06）。
+# 传播上限截断后，未重跑的后续块保留旧结果（仍可阅读），但不再作为新分析的
+# 检索输入，也不允许按旧指纹复用。标记落库才能查询与逐块清除。
+_V11_TABLES = """
+CREATE TABLE IF NOT EXISTS stale_chunk_marks (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    revision_id TEXT NOT NULL,
+    chunk_plan_id TEXT NOT NULL,
+    chunk_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, revision_id, chunk_plan_id, chunk_id)
+);
+"""
+
 # v10：知识来源位置（P2-05）。
 # 检索要按「章节/块进度」截断，但 characters/character_aliases/relationships/
 # memory_items 原本都没有位置列。这里补来源，并从现有数据能确定的部分回填：
@@ -602,6 +618,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v9(conn)
     if version < 10:
         _migrate_v10(conn)
+    if version < 11:
+        _migrate_v11(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -617,6 +635,13 @@ def _migrate_v7(conn: sqlite3.Connection) -> int:
     """规范修订结构、映射结果、待确认队列与人工覆盖绑定（P2-02）。"""
     conn.executescript(_V7_TABLES)
     conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+
+
+def _migrate_v11(conn: sqlite3.Connection) -> int:
+    """重分析截断后的 stale 标记（P2-06）。"""
+    conn.executescript(_V11_TABLES)
+    conn.execute("PRAGMA user_version = 11")
     conn.commit()
 
 

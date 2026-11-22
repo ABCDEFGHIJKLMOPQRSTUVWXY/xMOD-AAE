@@ -90,9 +90,16 @@ class ScopedRetrieval:
                 AND e.revision_id = r.source_revision_id
                 AND e.chunk_plan_id = r.source_chunk_plan_id
                 AND e.attempt_id = r.source_attempt_id
+               JOIN analysis_attempts a ON a.attempt_id = r.source_attempt_id
                WHERE r.book_id = ?
                  AND r.first_seen_chapter IS NOT NULL
                  AND r.first_seen_chapter <= ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM stale_chunk_marks st
+                     WHERE st.book_id = r.book_id
+                       AND st.revision_id = a.revision_id
+                       AND st.chunk_plan_id = a.chunk_plan_id
+                       AND st.chunk_id = a.chunk_id)
                ORDER BY r.id""",
             (scope.book_id, scope.chapter_index),
         )
@@ -112,6 +119,12 @@ class ScopedRetrieval:
                  AND m.source_revision_id = ? AND m.source_chunk_plan_id = ?
                  AND m.source_chunk_sequence IS NOT NULL
                  AND m.source_chunk_sequence <= ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM stale_chunk_marks st
+                     WHERE st.book_id = m.book_id
+                       AND st.revision_id = m.source_revision_id
+                       AND st.chunk_plan_id = m.source_chunk_plan_id
+                       AND st.chunk_id = m.source_chunk_id)
                ORDER BY m.priority DESC, m.id
                LIMIT ?""",
             (
