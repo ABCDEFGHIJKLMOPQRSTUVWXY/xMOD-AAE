@@ -93,6 +93,11 @@ def write_structure(conn: sqlite3.Connection, revision_id: str, document: Docume
     conn.execute("DELETE FROM revision_segments WHERE revision_id = ?", (revision_id,))
     conn.execute("DELETE FROM revision_paragraphs WHERE revision_id = ?", (revision_id,))
     conn.execute("DELETE FROM revision_chapters WHERE revision_id = ?", (revision_id,))
+    conn.execute(
+        """INSERT OR REPLACE INTO revision_text (revision_id, text, char_count)
+           VALUES (?, ?, ?)""",
+        (revision_id, document.text, int(document.char_count)),
+    )
 
     paragraphs = 0
     segments = 0
@@ -236,6 +241,7 @@ def map_segments(
     stats = {STATUS_EXACT: 0, STATUS_MAPPED: 0, STATUS_PENDING: 0}
     lookup: dict[tuple[int, int, int], dict] = {}
     pending: list[dict] = []
+    accepted: list[tuple] = []
 
     for row in legacy:
         coord = (row["chapter_index"], row["para_index"], row["span_index"])
@@ -289,6 +295,21 @@ def map_segments(
             status = STATUS_MAPPED
 
         stats[status] += 1
+        if row["span_index"] >= 0 and target is not None:
+            accepted.append(
+                (
+                    book_id,
+                    from_revision_id,
+                    to_revision_id,
+                    row["chapter_index"],
+                    row["para_index"],
+                    row["span_index"],
+                    target["chapter_index"],
+                    target["para_index"],
+                    target["span_index"],
+                    status,
+                )
+            )
         if row["span_index"] >= 0:
             lookup.setdefault(
                 (row["chapter_index"], row["para_index"], row["span_index"]),
@@ -322,6 +343,19 @@ def map_segments(
     )
     for item in pending:
         _insert_pending(conn, book_id, from_revision_id, to_revision_id, item)
+
+    conn.execute(
+        """DELETE FROM revision_segment_map
+           WHERE book_id = ? AND to_revision_id = ?""",
+        (book_id, to_revision_id),
+    )
+    conn.executemany(
+        """INSERT OR REPLACE INTO revision_segment_map
+           (book_id, from_revision_id, to_revision_id, from_chapter, from_para,
+            from_span, to_chapter, to_para, to_span, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        accepted,
+    )
 
     return {
         "from_revision_id": from_revision_id,
@@ -518,6 +552,11 @@ def sync_canonical_revision(
     else:
         record["structure_written"] = False
 
+    conn.execute(
+        "UPDATE books SET reading_revision_id = ? WHERE id = ?",
+        (revision_id, book_id),
+    )
+
     legacy_revision_id = _latest_legacy_revision(conn, book_id)
     mapping = {"stats": {}, "pending": 0, "lookup": {}}
     bindings = {"bound": 0, "pending": 0}
@@ -594,6 +633,78 @@ def get_chapter(
         ).fetchall()
     ]
     return {"chapter": dict(chapter), "paragraphs": paragraphs, "segments": segments}
+
+
+def get_text(conn: sqlite3.Connection, revision_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT text FROM revision_text WHERE revision_id = ?", (revision_id,)
+    ).fetchone()
+    return row[0] if row else None
+
+
+def get_reading_revision(conn: sqlite3.Connection, book_id: str) -> dict | None:
+    """读侧修订：优先 reading_revision_id，回退 current_revision_id。"""
+    row = conn.execute(
+        """SELECT COALESCE(b.reading_revision_id, b.current_revision_id) AS revision_id
+           FROM books b WHERE b.id = ?""",
+        (book_id,),
+    ).fetchone()
+    if not row or not row["revision_id"]:
+        return None
+    revision = conn.execute(
+        "SELECT * FROM text_revisions WHERE revision_id = ?", (row["revision_id"],)
+    ).fetchone()
+    return dict(revision) if revision else None
+
+
+def load_speaker_map(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    chapter_index: int,
+) -> dict[tuple[int, int], dict]:
+    """规范修订里本章的对话归属：{(para, span): {character_id, source}}。
+
+    先取映射成功的 AI 归属，再用人工覆盖绑定覆盖（人工优先，P1-04）。
+    只查本章，不扫全书。
+    """
+    result: dict[tuple[int, int], dict] = {}
+    rows = conn.execute(
+        """SELECT m.to_para, m.to_span, s.speaker_id, s.speaker_source
+           FROM revision_segment_map m
+           JOIN chapters c ON c.book_id = m.book_id AND c.chapter_index = m.from_chapter
+           JOIN segments s ON s.chapter_id = c.id
+                AND s.para_index = m.from_para AND s.span_index = m.from_span
+           WHERE m.book_id = ? AND m.to_revision_id = ? AND m.to_chapter = ?
+             AND s.speaker_id IS NOT NULL""",
+        (book_id, revision_id, chapter_index),
+    ).fetchall()
+    for row in rows:
+        result[(row["to_para"], row["to_span"])] = {
+            "character_id": row["speaker_id"],
+            "source": row["speaker_source"] or "ai",
+        }
+
+    manual = conn.execute(
+        """SELECT b.para_index, b.span_index, o.value_json
+           FROM manual_override_bindings b
+           JOIN manual_overrides o
+             ON o.book_id = b.book_id AND o.target_kind = b.target_kind
+            AND o.target_id = b.target_id
+           WHERE b.book_id = ? AND b.revision_id = ? AND b.chapter_index = ?
+             AND b.resolution IN ('exact', 'mapped')""",
+        (book_id, revision_id, chapter_index),
+    ).fetchall()
+    for row in manual:
+        value = json.loads(row["value_json"] or "{}")
+        character_id = value.get("character_id")
+        if character_id is None:
+            continue
+        result[(row["para_index"], row["span_index"])] = {
+            "character_id": int(character_id),
+            "source": "manual",
+        }
+    return result
 
 
 def list_pending(

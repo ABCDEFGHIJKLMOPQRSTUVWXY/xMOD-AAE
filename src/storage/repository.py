@@ -1091,6 +1091,20 @@ class AnalysisRepository(TransactionalStorage):
     ) -> list[dict]:
         return revisions.list_pending(self._connect(), book_id, revision_id)
 
+    def get_reading_revision(self, book_id: str) -> dict | None:
+        """读侧当前修订（reading_revision_id 优先，回退 current_revision_id）。"""
+        return revisions.get_reading_revision(self._connect(), book_id)
+
+    def get_revision_text(self, revision_id: str) -> str | None:
+        return revisions.get_text(self._connect(), revision_id)
+
+    def load_revision_speaker_map(
+        self, book_id: str, revision_id: str, chapter_index: int
+    ) -> dict:
+        return revisions.load_speaker_map(
+            self._connect(), book_id, revision_id, chapter_index
+        )
+
     def list_override_bindings(self, book_id: str, revision_id: str) -> list[dict]:
         return revisions.list_override_bindings(self._connect(), book_id, revision_id)
 

@@ -70,6 +70,14 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **人工数据只读**：`manual_overrides` 行不删不改；映射结论写 `manual_override_bindings(book_id, target_kind, target_id, revision_id, chapter/para/span, resolution)`，resolution 取 `exact` / `mapped` / `pending`。阅读进度写 `revision_progress`（源位置保留在 `source_position`，章内 chunk 号只保留不等价）。
 - **查询入口**：`repository.list_revision_pending(book_id, revision_id?)`、`list_override_bindings(book_id, revision_id)`、`list_revision_chapters`、`get_revision_chapter`。HTTP 暴露随 P3-01/P4 的端点一起接。
 
+### 2.2 读侧修订与按章读取（P2-03）
+
+- **两个修订指针，含义不同**：`books.current_revision_id` 是**分析身份**（新任务、attempt、有效结果的归属）；`books.reading_revision_id` 是**读侧修订**（章节视图、标题、朗读计划）。P2-03 只切读侧，避免在 chunk plan 未按修订重建前（P2-04）把分析结果指到没有计划的修订上。
+- **规范文本按修订存一份**：`revision_text(revision_id, text, char_count)`。章节视图按 `revision_paragraphs.start/end` 切片重建段落文本，服务端不再打开原 TXT；修订 ID 即缓存失效键。
+- **按章查询**：`revision_chapters / revision_paragraphs / revision_segments` 都有 `(revision_id, chapter_index, ...)` 前缀索引，章节请求只取本章；禁止为此回退到全书 `segments` 扫描。
+- **说话人归属**：`revision_segment_map` 记录已接受的旧坐标 → 新坐标映射（只记 `exact`/`mapped`，歧义不记）；读侧按章 JOIN 旧 `segments.speaker_id`，再用 `manual_override_bindings` 覆盖（人工优先）。
+- **失败口径**：规范修订缺文本时抛 `FileNotFoundError`，**不回退**解析原文件——回退会让「按章读取已生效」的结论在坏数据上静默变成假象。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：

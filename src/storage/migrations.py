@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 7
+CURRENT_VERSION = 8
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -357,6 +357,47 @@ CREATE TABLE IF NOT EXISTS revision_progress (
 );
 """
 
+
+# v8：按章读取需要的两样东西（P2-03）。
+# - revision_text：规范文本只在修订里存一份，章节视图按偏移切片，不再打开原 TXT。
+# - revision_segment_map：旧坐标 → 规范坐标的已接受映射（整数列，便于按章 JOIN
+#   取回 speaker_id，不用逐段查询）。仍不改写 legacy 结构与人工覆盖行。
+# - books.reading_revision_id：读侧当前修订。与 current_revision_id（分析身份）
+#   分开，避免读路径切换把在途分析的有效结果指错修订。
+_V8_TABLES = """
+CREATE TABLE IF NOT EXISTS revision_text (
+    revision_id TEXT PRIMARY KEY
+        REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    text TEXT NOT NULL DEFAULT '',
+    char_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS revision_segment_map (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    from_revision_id TEXT NOT NULL,
+    to_revision_id TEXT NOT NULL,
+    from_chapter INTEGER NOT NULL,
+    from_para INTEGER NOT NULL,
+    from_span INTEGER NOT NULL,
+    to_chapter INTEGER NOT NULL,
+    to_para INTEGER NOT NULL,
+    to_span INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'exact',
+    PRIMARY KEY (book_id, to_revision_id, from_chapter, from_para, from_span)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revision_segment_map_to
+    ON revision_segment_map(book_id, to_revision_id, to_chapter);
+"""
+
+_V8_COLUMNS: list[tuple[str, str, str]] = [
+    (
+        "books",
+        "reading_revision_id",
+        "ALTER TABLE books ADD COLUMN reading_revision_id TEXT DEFAULT NULL",
+    ),
+]
+
 # v6：任务状态持久化需要进度与取消信息（P1-05）。工作线程句柄仍然只存在内存里。
 _JOB_COLUMNS: list[tuple[str, str, str]] = [
     ("analysis_jobs", "current", "ALTER TABLE analysis_jobs ADD COLUMN current INTEGER NOT NULL DEFAULT 0"),
@@ -496,6 +537,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v6(conn)
     if version < 7:
         _migrate_v7(conn)
+    if version < 8:
+        _migrate_v8(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -511,6 +554,15 @@ def _migrate_v7(conn: sqlite3.Connection) -> int:
     """规范修订结构、映射结果、待确认队列与人工覆盖绑定（P2-02）。"""
     conn.executescript(_V7_TABLES)
     conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+
+
+def _migrate_v8(conn: sqlite3.Connection) -> int:
+    """修订文本、已接受的段映射与读侧修订指针（P2-03）。"""
+    conn.executescript(_V8_TABLES)
+    for table, column, ddl in _V8_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+    conn.execute("PRAGMA user_version = 8")
     conn.commit()
 
 

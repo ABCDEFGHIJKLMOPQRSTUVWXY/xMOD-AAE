@@ -1,21 +1,22 @@
 # -*- coding: utf-8 -*-
 """章节视图构建服务（Web 端数据源，黄金对拍锁定）。
 
-数据契约（§4，前后端共享）—— ``build_chapter_view`` 返回:
+数据契约（§4，前后端共享）—— build_chapter_view 返回:
 
-- 段落：``paragraphs[].text`` 来自 :func:`services.analysis_service.parse_book_text`
-  （与 GUI ``_open_book`` 等价，CRLF 已归一化）；``segments[]`` 坐标一律
-  **段内相对**（start/end 相对段落文本），kind=dialogue/narration。
+- 段落：paragraphs[].text；segments[] 坐标一律 **段内相对**（start/end 相对
+  段落文本），kind=dialogue/narration。
 - speaker 富化：dialogue 段按 **段内对白序号（dialogue-relative，从 0 起）**
-  对齐 V2 落库的 ``segments.speaker_id``（join characters 显示名）；
-  未分析/无归属返回 null —— 与 GUI 悬停「角色：未知」语义一致。
-- chunks：逐段跑 ``tts_engine.segment_builder.build(segs, voice_map, 0)``
-  后做段归属 (paraIndex,start,end)，坐标段内相对；voice/driver/voice_params
-  按 speaker 从 voice_map/voice_meta 解析（镜像 GUI ``_attach_chunk_voice_meta``）。
+  对齐归属；未分析/无归属返回 null —— 与 GUI 悬停「角色：未知」语义一致。
+- chunks：逐段跑 tts_engine.segment_builder.build(segs, voice_map, 0) 后做段
+  归属 (paraIndex,start,end)，坐标段内相对；voice/driver/voice_params 按
+  speaker 从 voice_map/voice_meta 解析（镜像 GUI _attach_chunk_voice_meta）。
 
-偏移对齐依据：``extract_spans`` 经 ``_validate_segments`` 保证分段文本
-拼接 == 段落原文，故段内偏移对原文与对「分段重建文本」一致（不变量由
-tests/server/test_reader_service.py 断言）。
+P2-03 读取路径：
+- 书有规范修订（reading_revision_id 指向 canonical）时，章节视图只查本章的
+  revision_chapters / revision_paragraphs / revision_segments，并用 revision_text
+  切片重建段落文本；**不再打开原 TXT，也不扫全书 segments**。
+- 没有规范修订的旧书保持 legacy 路径（解析原文），行为不变。
+- 修订 ID 就是天然的缓存失效键：换解析器/换原文会得到新 revision_id。
 """
 from __future__ import annotations
 
@@ -31,10 +32,12 @@ from .deps import AppDeps, get_deps
 
 _DEFAULT_DRIVER_ID = "edge-tts"
 
+CANONICAL_KIND = "canonical"
+
 
 @dataclass
 class BookData:
-    """open_book 的结果：解析后的章节结构与音色上下文（GUI _open_book 语义）。"""
+    """open_book 的结果：章节结构与音色上下文（GUI _open_book 语义）。"""
 
     book_id: str
     title: str
@@ -44,6 +47,9 @@ class BookData:
     voice_meta: dict[str, dict] = field(default_factory=dict)  # speaker -> meta
     position: tuple[int, int] = (0, 0)
     characters: list[dict] = field(default_factory=list)
+    #: 读侧修订（规范修订才有值）；也是章节视图的缓存失效键。
+    revision_id: str | None = None
+    revision_kind: str = "legacy"
 
 
 def _load_narrator_default(
@@ -52,7 +58,7 @@ def _load_narrator_default(
     """镜像 main_window._get_narrator_default：settings 或驱动默认音色。
 
     Returns:
-        ``(driver_id, voice_id, voice_params)``。
+        (driver_id, voice_id, voice_params)。
     """
     driver_id = store.get_setting("narrator_driver", "")
     driver = driver_manager.get_driver(driver_id)
@@ -96,12 +102,45 @@ class ReaderService:
             self.store
         )
 
-    # ── 打开书籍（GUI _open_book 的读侧镜像）────────────────────
+    def _open_repo(self):
+        from storage.repository import AnalysisRepository
+
+        return AnalysisRepository(self.store.db_path)
+
+    # ── 打开书籍（读侧上下文）────────────────────────────────────
     def open_book(self, book_id: str) -> BookData:
         store = self.store
         book = store.get_book(book_id)
         if not book:
             raise FileNotFoundError(f"书籍不存在: {book_id}")
+
+        voice_map, voice_meta = self._resolve_voice_map(book_id)
+        position = store.get_position(book_id)
+        characters = store.get_characters(book_id)
+
+        repo = self._open_repo()
+        try:
+            revision = repo.get_reading_revision(book_id)
+            if revision and revision.get("revision_kind") == CANONICAL_KIND:
+                chapters = [
+                    {"title": row["title"], "content": "", "paragraphs": []}
+                    for row in repo.list_revision_chapters(revision["revision_id"])
+                ]
+                return BookData(
+                    book_id=book_id,
+                    title=book["title"],
+                    chapters=chapters,
+                    total_chapters=len(chapters),
+                    voice_map=voice_map,
+                    voice_meta=voice_meta,
+                    position=position,
+                    characters=characters,
+                    revision_id=revision["revision_id"],
+                    revision_kind=CANONICAL_KIND,
+                )
+        finally:
+            repo.close()
+
         filepath = book["filepath"]
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"书籍文件已丢失: {filepath}")
@@ -111,10 +150,6 @@ class ReaderService:
         chapters = parse_book_text(load(filepath))
         if not chapters:
             chapters = [{"title": "全文", "content": "", "paragraphs": []}]
-
-        voice_map, voice_meta = self._resolve_voice_map(book_id)
-        position = store.get_position(book_id)
-        characters = store.get_characters(book_id)
         return BookData(
             book_id=book_id,
             title=book["title"],
@@ -134,6 +169,9 @@ class ReaderService:
         self, book_id: str, chapter_index: int
     ) -> dict[str, Any]:
         data = self.open_book(book_id)
+        if data.revision_kind == CANONICAL_KIND and data.revision_id:
+            return self._build_canonical_view(data, chapter_index)
+
         if chapter_index < 0 or chapter_index >= len(data.chapters):
             raise IndexError(
                 f"章节越界: {chapter_index} (共 {len(data.chapters)} 章)"
@@ -168,7 +206,6 @@ class ReaderService:
                         "speakerId": speaker_id,
                     }
                 )
-                # build() 需要 dialogue 段带 speaker 名才能按角色选音色
                 enriched.append(
                     DialogueSegment(
                         text=seg["text"],
@@ -197,18 +234,109 @@ class ReaderService:
             "chunks": chunks,
         }
 
-    # ── speaker 富化（镜像 _load_speaker_map）────────────────────
+    # ── 规范修订：只查本章 ───────────────────────────────────────
+    def _build_canonical_view(self, data: BookData, chapter_index: int) -> dict[str, Any]:
+        revision_id = data.revision_id
+        repo = self._open_repo()
+        try:
+            text = repo.get_revision_text(revision_id)
+            if text is None:
+                raise FileNotFoundError(
+                    f"规范修订缺少文本: {revision_id}（不应回退到原 TXT）"
+                )
+            structure = repo.get_revision_chapter(revision_id, chapter_index)
+            if structure is None:
+                raise IndexError(
+                    f"章节越界: {chapter_index} (共 {len(data.chapters)} 章)"
+                )
+            speaker_map = repo.load_revision_speaker_map(
+                data.book_id, revision_id, chapter_index
+            )
+            names: dict[int, str | None] = {}
+
+            def name_of(character_id: int) -> str | None:
+                if character_id not in names:
+                    character = repo.get_character(character_id)
+                    names[character_id] = (
+                        (character.get("canonical_name") or character.get("name") or "")
+                        if character
+                        else ""
+                    ) or None
+                return names[character_id]
+        finally:
+            repo.close()
+
+        chapter = structure["chapter"]
+        by_para: dict[int, list[dict]] = {}
+        for segment in structure["segments"]:
+            by_para.setdefault(segment["para_index"], []).append(segment)
+
+        paragraph_items: list[dict] = []
+        enriched_paragraph_segs: list[list[DialogueSegment]] = []
+        for paragraph in structure["paragraphs"]:
+            para_index = paragraph["para_index"]
+            para_start = paragraph["start_offset"]
+            para_text = text[para_start : paragraph["end_offset"]]
+            seg_items: list[dict] = []
+            enriched: list[DialogueSegment] = []
+            for segment in by_para.get(para_index, []):
+                is_dialogue = segment["segment_kind"] == "dialogue"
+                start = segment["start_offset"] - para_start
+                end = segment["end_offset"] - para_start
+                speaker: str | None = None
+                speaker_id: int | None = None
+                if is_dialogue:
+                    hit = speaker_map.get((para_index, segment["span_index"]))
+                    if hit is not None:
+                        speaker_id = hit["character_id"]
+                        speaker = name_of(speaker_id)
+                seg_items.append(
+                    {
+                        "start": start,
+                        "end": end,
+                        "kind": segment["segment_kind"],
+                        "speaker": speaker,
+                        "speakerId": speaker_id,
+                    }
+                )
+                enriched.append(
+                    DialogueSegment(
+                        text=segment["text"],
+                        start=start,
+                        end=end,
+                        is_dialogue=is_dialogue,
+                        speaker=speaker if is_dialogue else None,
+                    )
+                )
+            paragraph_items.append(
+                {"paraIndex": para_index, "text": para_text, "segments": seg_items}
+            )
+            enriched_paragraph_segs.append(enriched)
+
+        chunks = self._build_chunks(
+            enriched_paragraph_segs,
+            data.voice_map,
+            data.voice_meta,
+        )
+        return {
+            "bookId": data.book_id,
+            "chapterIndex": chapter_index,
+            "title": chapter["title"],
+            "totalChapters": len(data.chapters),
+            "paragraphs": paragraph_items,
+            "chunks": chunks,
+        }
+
+    # ── speaker 富化（legacy 路径）──────────────────────────────
     def _load_speaker_map(self, book_id: str, chapter_index: int) -> dict:
         """当前章 dialogue 段 → 归属：(para_index, dialogue_relative) → info。
 
-        DB 的 ``span_index`` 为段内对白序号（旁白记 -1，不入 map）。
-        与 GUI ``_load_speaker_map`` 一致从 segments join characters 取
-        显示名（canonical_name 优先）。未分析/查询失败返回空 dict。
+        DB 的 span_index 为段内对白序号（旁白记 -1，不入 map）。
+        与 GUI _load_speaker_map 一致从 segments join characters 取显示名
+        （canonical_name 优先）。未分析/查询失败返回空 dict。
         """
         try:
-            from storage.repository import AnalysisRepository
-
-            repo = AnalysisRepository(self.store.db_path)
+            repo = self._open_repo()
             try:
                 ch_row = repo.get_chapter_by_index(book_id, chapter_index)
                 if not ch_row:

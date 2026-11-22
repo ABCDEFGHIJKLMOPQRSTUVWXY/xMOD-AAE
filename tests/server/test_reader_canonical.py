@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+"""P2-03：章节视图从规范修订按章读取。
+
+硬约束：
+- 有规范修订的书，章节请求**不打开原 TXT**；
+- 不扫全书 segments，只查本章；
+- 视图与 legacy 黄金数据一致（不能因为换读取路径而改口径）；
+- 修订缺文本时明确失败，不偷偷回退到原文件。
+"""
+from __future__ import annotations
+
+import json
+import os
+from unittest import mock
+
+import pytest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+GOLDEN_PATH = os.path.join(REPO_ROOT, "tests", "fixtures", "golden", "chapter_views.json")
+
+
+def _golden() -> dict:
+    with open(GOLDEN_PATH, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+@pytest.fixture()
+def seeded(tmp_path):
+    from server.deps import init_deps
+    from tests.fixtures.reader_setup import BOOK_ID, seed_analyzed_store
+
+    db_path = str(tmp_path / "store.db")
+    ctx = seed_analyzed_store(db_path, str(tmp_path))
+    deps = init_deps(
+        db_path=db_path,
+        cache_dir=str(tmp_path / "cache"),
+        store=ctx["store"],
+    )
+    ctx["deps"] = deps
+    yield ctx
+    deps.analysis_repo and deps.analysis_repo.close()
+    ctx["repo"].close()
+    ctx["store"].close()
+
+
+def _sync_canonical(ctx) -> dict:
+    from tests.fixtures.test_novel_a import FULL_TEXT
+    from text_processor import canonical
+
+    return ctx["repo"].sync_canonical_revision(
+        ctx["book_id"], canonical.parse(FULL_TEXT)
+    )
+
+
+def _forbid_txt():
+    return mock.patch(
+        "text_processor.encoding.load",
+        side_effect=AssertionError("规范修订路径不应打开原 TXT"),
+    )
+
+
+def _forbid_full_scan():
+    from storage.repository import AnalysisRepository
+
+    return mock.patch.object(
+        AnalysisRepository,
+        "get_segments",
+        side_effect=AssertionError("不应扫描全书 segments"),
+    )
+
+
+@pytest.mark.parametrize("chapter_index", [0, 1, 99])
+def test_canonical_view_matches_golden_without_opening_txt(seeded, chapter_index):
+    from server.reader_service import ReaderService
+
+    ctx = seeded
+    result = _sync_canonical(ctx)
+    assert result["structure_written"] is True
+
+    with _forbid_txt(), _forbid_full_scan():
+        view = ReaderService(ctx["deps"]).build_chapter_view(
+            ctx["book_id"], chapter_index
+        )
+
+    assert view == _golden()[f"chapter_{chapter_index}"]
+
+
+def test_chapter_titles_come_from_revision(seeded):
+    from server.reader_service import ReaderService
+
+    ctx = seeded
+    _sync_canonical(ctx)
+    with _forbid_txt(), _forbid_full_scan():
+        titles = ReaderService(ctx["deps"]).chapter_titles(ctx["book_id"])
+    assert titles == [chapter["title"] for chapter in ctx["chapters"]]
+    assert len(titles) > 3
+
+
+def test_short_paragraph_visible_on_read_path(tmp_path):
+    from character_engine.character_store import CharacterStore
+    from server.deps import init_deps
+    from server.reader_service import ReaderService
+    from storage.repository import AnalysisRepository
+    from text_processor import canonical
+
+    text = "第一章 短\n\n嗯。\n\n“走吧。”老人说。\n"
+    db_path = str(tmp_path / "short.db")
+    store = CharacterStore(db_path)
+    store.init_db()
+    repo = AnalysisRepository(db_path)
+    path = tmp_path / "short.txt"
+    path.write_text(text, encoding="utf-8")
+    store.add_book("short-book", "短段书", str(path))
+    repo.sync_book_structure("short-book", [])
+    repo.sync_canonical_revision("short-book", canonical.parse(text))
+    deps = init_deps(db_path=db_path, cache_dir=str(tmp_path / "cache"), store=store)
+    try:
+        with _forbid_txt():
+            view = ReaderService(deps).build_chapter_view("short-book", 0)
+        texts = [paragraph["text"] for paragraph in view["paragraphs"]]
+        assert "嗯。" in texts, "短段必须在阅读路径可见（legacy 解析会丢掉它）"
+        assert texts[0] == "第一章 短"
+    finally:
+        deps.analysis_repo and deps.analysis_repo.close()
+        repo.close()
+        store.close()
+
+
+def test_missing_revision_text_fails_fast(seeded):
+    from server.reader_service import ReaderService
+
+    ctx = seeded
+    result = _sync_canonical(ctx)
+    ctx["repo"]._rows(
+        "DELETE FROM revision_text WHERE revision_id = ?", (result["revision_id"],)
+    )
+    with _forbid_txt():
+        with pytest.raises(FileNotFoundError, match="规范修订缺少文本"):
+            ReaderService(ctx["deps"]).build_chapter_view(ctx["book_id"], 0)
+
+
+def test_view_reads_only_the_requested_chapter(seeded):
+    from server.reader_service import ReaderService
+    from storage.repository import AnalysisRepository
+
+    ctx = seeded
+    _sync_canonical(ctx)
+    original = AnalysisRepository.get_revision_chapter
+    seen: list[int] = []
+
+    def spy(self, revision_id, chapter_index):
+        seen.append(chapter_index)
+        return original(self, revision_id, chapter_index)
+
+    with mock.patch.object(AnalysisRepository, "get_revision_chapter", spy):
+        ReaderService(ctx["deps"]).build_chapter_view(ctx["book_id"], 2)
+    assert seen == [2]

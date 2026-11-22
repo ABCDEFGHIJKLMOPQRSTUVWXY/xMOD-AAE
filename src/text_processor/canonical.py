@@ -41,10 +41,11 @@ CHAPTER_KIND = "chapter"
 DIALOGUE = "dialogue"
 NARRATION = "narration"
 
-#: 规范解析器对分段的判定：引号内 1 字就算对白、1 字符的分段也保留。
-#: 旧解析器仍是 3/2（冻结），差异只体现在新修订里（P2-02）。
+#: 规范解析器对分段的判定：引号内 1 字就算对白（旧实现要 3 字，短对白会被
+#: 判成旁白）；分段长度下限仍是 2——冒号与引号重叠解析会留下 1 字符的「开引号」
+#: 伪分段，放宽到 1 会把它当成独立对白，污染归属与音色。
 MIN_QUOTE_LEN = 1
-MIN_SPAN_LEN = 1
+MIN_SPAN_LEN = 2
 
 
 @dataclass(frozen=True)

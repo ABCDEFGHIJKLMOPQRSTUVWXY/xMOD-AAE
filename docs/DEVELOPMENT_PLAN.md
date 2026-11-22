@@ -189,7 +189,7 @@ M1 验收：候选计算、持久任务、人工覆盖与原子提交联通；�
 
 ### P2-03 改成按章/范围读取并建立必要索引
 
-- 状态：待开始；主责：后端；规模：M；依赖：P2-02。
+- 状态：完成（2026-11-22，迁移 v8 增 `revision_text`（规范文本只存一份）、`revision_segment_map`（整数列，按章 JOIN 取 speaker）、`books.reading_revision_id`（读侧修订，与分析身份分开）；`ReaderService` 在规范修订路径只查本章的 revision_chapters/paragraphs/segments，并用 revision_text 切片重建段落，legacy 路径保持不变；交付 `tests/server/test_reader_canonical.py`（6 条，含「不打开原 TXT」「不扫全书 segments」「与 golden 完全相等」「只读被请求章节」「修订缺文本明确失败」）；98 条相关测试通过）；主责：后端；规模：M；依赖：P2-02。
 - 范围：repository 查询、`server/reader_service.py`、分析块文本获取。
 - 实施：导入阶段解析一次，章节视图只查当前修订所需范围；清除逐块全书扫描；以修订/内容版本作为缓存失效依据，不靠打开书籍时重新解析。
 - 交付：按章/范围查询、索引、原 API 适配和读取计数测试。
