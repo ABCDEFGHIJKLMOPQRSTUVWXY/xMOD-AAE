@@ -121,7 +121,7 @@ P1 只给现有已持久化结构登记 immutable legacy 修订与切块计划�
 
 ### P1-02 增加 legacy 身份与任务/结果最小模型
 
-- 状态：待开始；主责：后端；规模：L；依赖：P0-05、P1-01。
+- 状态：完成（2026-11-22，迁移 v4 + `src/storage/identity.py` + repository 的 job/attempt/effective API；交付 `tests/test_identity_model.py`（6 条）与 `P1_WRITE_ENTRYPOINTS.md` 更新）；主责：后端；规模：L；依赖：P0-05、P1-01。
 - 范围：迁移、repository、`models.py`、`version_manager.py`。
 - 实施：为旧结构登记真实 revision_id、legacy parser、结构快照哈希和可取得的源哈希；冻结实际旧切块计划及配置；增加 job、attempt、effective pointer、人工修订字段和约束，不使用永久 `0/default` 占位。
 - 交付：增量迁移、数据模型、legacy 映射记录和跨书/跨修订约束测试。来源不明的历史结果标 unverified，不伪造缺失哈希。

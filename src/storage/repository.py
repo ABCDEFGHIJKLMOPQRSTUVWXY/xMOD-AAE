@@ -225,6 +225,12 @@ class AnalysisRepository(TransactionalStorage):
                         segment_index += 1
                     para_cursor += len(para_text) + 2
 
+            # 结构定稿后登记 legacy 身份：同一份结构 → 同一个 revision_id，
+            # 结构变了 → 新修订（旧修订与其有效结果保留，P1-07 负责回退读取）。
+            from storage.identity import register_legacy_identity
+
+            register_legacy_identity(conn, book_id)
+
             self._commit(conn)
             return chapter_ids
         except Exception:
@@ -1027,4 +1033,245 @@ class AnalysisRepository(TransactionalStorage):
             "SELECT * FROM analysis_results "
             "WHERE book_id = ? AND analysis_version_id = ? ORDER BY id",
             (book_id, version_id),
+        )
+
+    # ── legacy 身份 / 任务 / 尝试 / 有效结果（P1-02）─────────────────
+    @atomic
+    def ensure_book_identity(self, book_id: str) -> dict:
+        """登记（或取回）书的 legacy 修订与冻结切块计划。"""
+        from storage.identity import register_legacy_identity
+
+        conn = self._connect()
+        identity = register_legacy_identity(conn, book_id)
+        self._commit(conn)
+        return identity
+
+    def get_book_identity(self, book_id: str) -> dict | None:
+        return self._one(
+            "SELECT current_revision_id, current_chunk_plan_id FROM books WHERE id = ?",
+            (book_id,),
+        )
+
+    def get_revision(self, revision_id: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM text_revisions WHERE revision_id = ?", (revision_id,)
+        )
+
+    def get_chunk_plan(self, chunk_plan_id: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM chunk_plans WHERE chunk_plan_id = ?", (chunk_plan_id,)
+        )
+
+    @atomic
+    def create_job(
+        self,
+        job_id: str,
+        book_id: str,
+        revision_id: str,
+        chunk_plan_id: str,
+        kind: str = "full",
+        config_hash: str = "",
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """INSERT INTO analysis_jobs
+                   (job_id, book_id, revision_id, chunk_plan_id, kind, state, config_hash)
+                   VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
+                (job_id, book_id, revision_id, chunk_plan_id, kind, config_hash),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("create_job", exc) from exc
+
+    def get_job(self, job_id: str) -> dict | None:
+        return self._one("SELECT * FROM analysis_jobs WHERE job_id = ?", (job_id,))
+
+    @atomic
+    def update_job_state(
+        self,
+        job_id: str,
+        state: str,
+        cancel_seq: int | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished: bool = False,
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """UPDATE analysis_jobs
+                   SET state = ?,
+                       cancel_seq = COALESCE(?, cancel_seq),
+                       error_code = COALESCE(?, error_code),
+                       error_message = COALESCE(?, error_message),
+                       updated_at = datetime('now'),
+                       finished_at = CASE WHEN ? THEN datetime('now') ELSE finished_at END
+                   WHERE job_id = ?""",
+                (
+                    state,
+                    cancel_seq,
+                    error_code,
+                    error_message,
+                    1 if finished else 0,
+                    job_id,
+                ),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("update_job_state", exc) from exc
+
+    def list_jobs(self, book_id: str, limit: int = 20) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM analysis_jobs WHERE book_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (book_id, limit),
+        )
+
+    @atomic
+    def create_attempt(
+        self,
+        book_id: str,
+        revision_id: str,
+        chunk_plan_id: str,
+        chunk_id: str,
+        verdict: str,
+        candidate_json: str = "{}",
+        job_id: str | None = None,
+        input_fingerprint: str = "",
+        model_name: str = "",
+        prompt_version: str = "",
+        analyzer_version: str = "",
+        error_code: str | None = None,
+    ) -> int:
+        """追加一次尝试；attempt_no 在同块内自增，绝不覆盖历史。"""
+        conn = self._connect()
+        try:
+            attempt_no = (
+                conn.execute(
+                    """SELECT COALESCE(MAX(attempt_no), 0) FROM analysis_attempts
+                       WHERE book_id = ? AND revision_id = ? AND chunk_plan_id = ?
+                         AND chunk_id = ?""",
+                    (book_id, revision_id, chunk_plan_id, chunk_id),
+                ).fetchone()[0]
+                + 1
+            )
+            cursor = conn.execute(
+                """INSERT INTO analysis_attempts
+                   (job_id, book_id, revision_id, chunk_plan_id, chunk_id, attempt_no,
+                    input_fingerprint, model_name, prompt_version, analyzer_version,
+                    candidate_json, verdict, error_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    job_id,
+                    book_id,
+                    revision_id,
+                    chunk_plan_id,
+                    chunk_id,
+                    attempt_no,
+                    input_fingerprint,
+                    model_name,
+                    prompt_version,
+                    analyzer_version,
+                    candidate_json,
+                    verdict,
+                    error_code,
+                ),
+            )
+            self._commit(conn)
+            return int(cursor.lastrowid)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("create_attempt", exc) from exc
+
+    def get_attempt(self, attempt_id: int) -> dict | None:
+        return self._one(
+            "SELECT * FROM analysis_attempts WHERE attempt_id = ?", (attempt_id,)
+        )
+
+    def list_attempts(
+        self, book_id: str, chunk_id: str | None = None, limit: int = 50
+    ) -> list[dict]:
+        if chunk_id is None:
+            return self._rows(
+                "SELECT * FROM analysis_attempts WHERE book_id = ? "
+                "ORDER BY attempt_id DESC LIMIT ?",
+                (book_id, limit),
+            )
+        return self._rows(
+            "SELECT * FROM analysis_attempts WHERE book_id = ? AND chunk_id = ? "
+            "ORDER BY attempt_no DESC LIMIT ?",
+            (book_id, chunk_id, limit),
+        )
+
+    @atomic
+    def publish_effective(
+        self,
+        book_id: str,
+        revision_id: str,
+        chunk_plan_id: str,
+        chunk_id: str,
+        attempt_id: int,
+    ) -> None:
+        """把某个 attempt 设为该块的有效结果。
+
+        只允许同一 (book, revision, plan, chunk) 的 attempt，且失败/陈旧结果不能
+        成为有效结果——有效指针代表「现在读到的就是它」。
+        """
+        conn = self._connect()
+        try:
+            attempt = conn.execute(
+                "SELECT book_id, revision_id, chunk_plan_id, chunk_id, verdict "
+                "FROM analysis_attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+            if attempt is None:
+                raise ValueError(f"attempt 不存在：{attempt_id}")
+            if (attempt[0], attempt[1], attempt[2], attempt[3]) != (
+                book_id,
+                revision_id,
+                chunk_plan_id,
+                chunk_id,
+            ):
+                raise ValueError(
+                    "attempt 不属于目标块："
+                    f"{attempt[:4]} != {(book_id, revision_id, chunk_plan_id, chunk_id)}"
+                )
+            if attempt[4] not in ("ok", "low_confidence"):
+                raise ValueError(f"verdict={attempt[4]} 的尝试不能成为有效结果")
+            conn.execute(
+                """INSERT OR REPLACE INTO effective_chunk_results
+                   (book_id, revision_id, chunk_plan_id, chunk_id, attempt_id, published_at)
+                   VALUES (?, ?, ?, ?, ?, datetime('now'))""",
+                (book_id, revision_id, chunk_plan_id, chunk_id, attempt_id),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            if isinstance(exc, ValueError):
+                raise
+            raise RepositoryWriteError("publish_effective", exc) from exc
+
+    def get_effective_result(
+        self, book_id: str, revision_id: str, chunk_plan_id: str, chunk_id: str
+    ) -> dict | None:
+        return self._one(
+            """SELECT e.*, a.verdict, a.candidate_json
+               FROM effective_chunk_results e
+               LEFT JOIN analysis_attempts a ON a.attempt_id = e.attempt_id
+               WHERE e.book_id = ? AND e.revision_id = ? AND e.chunk_plan_id = ?
+                 AND e.chunk_id = ?""",
+            (book_id, revision_id, chunk_plan_id, chunk_id),
+        )
+
+    def list_effective(
+        self, book_id: str, revision_id: str, chunk_plan_id: str
+    ) -> list[dict]:
+        return self._rows(
+            """SELECT e.*, a.verdict FROM effective_chunk_results e
+               LEFT JOIN analysis_attempts a ON a.attempt_id = e.attempt_id
+               WHERE e.book_id = ? AND e.revision_id = ? AND e.chunk_plan_id = ?
+               ORDER BY e.chunk_id""",
+            (book_id, revision_id, chunk_plan_id),
         )

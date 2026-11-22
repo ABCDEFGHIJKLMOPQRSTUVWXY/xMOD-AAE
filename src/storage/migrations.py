@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -171,6 +171,96 @@ CREATE INDEX IF NOT EXISTS idx_scene_characters_scene
     ON scene_characters(scene_id);
 """
 
+# v4：legacy 身份、任务、尝试与有效结果指针（P1-02）。
+# 旧库没有修订/计划/attempt 概念，这里只登记现有结构，不重解析文本。
+_V4_TABLES = """
+CREATE TABLE IF NOT EXISTS text_revisions (
+    revision_id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    revision_kind TEXT NOT NULL DEFAULT 'legacy',
+    parser_version TEXT NOT NULL DEFAULT '',
+    source_hash TEXT,
+    source_hash_verified INTEGER NOT NULL DEFAULT 0,
+    normalized_hash TEXT NOT NULL DEFAULT '',
+    char_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS chunk_plans (
+    chunk_plan_id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    planner_version TEXT NOT NULL DEFAULT '',
+    config_json TEXT NOT NULL DEFAULT '{}',
+    config_hash TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE (book_id, revision_id, config_hash)
+);
+
+CREATE TABLE IF NOT EXISTS analysis_jobs (
+    job_id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    revision_id TEXT NOT NULL,
+    chunk_plan_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'full',
+    state TEXT NOT NULL DEFAULT 'queued',
+    config_hash TEXT NOT NULL DEFAULT '',
+    cancel_seq INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    finished_at TEXT,
+    error_code TEXT,
+    error_message TEXT
+);
+
+CREATE TABLE IF NOT EXISTS analysis_attempts (
+    attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT,
+    book_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chunk_plan_id TEXT NOT NULL REFERENCES chunk_plans(chunk_plan_id) ON DELETE CASCADE,
+    chunk_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL DEFAULT 1,
+    input_fingerprint TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT '',
+    analyzer_version TEXT NOT NULL DEFAULT '',
+    candidate_json TEXT NOT NULL DEFAULT '{}',
+    verdict TEXT NOT NULL DEFAULT 'failed',
+    error_code TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE (book_id, revision_id, chunk_plan_id, chunk_id, attempt_no)
+);
+
+CREATE TABLE IF NOT EXISTS effective_chunk_results (
+    book_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    chunk_plan_id TEXT NOT NULL,
+    chunk_id TEXT NOT NULL,
+    attempt_id INTEGER NOT NULL
+        REFERENCES analysis_attempts(attempt_id) ON DELETE RESTRICT,
+    published_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, revision_id, chunk_plan_id, chunk_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_attempts_lookup
+    ON analysis_attempts(book_id, revision_id, chunk_plan_id, chunk_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_book ON analysis_jobs(book_id, state);
+"""
+
+_IDENTITY_COLUMNS: list[tuple[str, str, str]] = [
+    (
+        "books",
+        "current_revision_id",
+        "ALTER TABLE books ADD COLUMN current_revision_id TEXT DEFAULT NULL",
+    ),
+    (
+        "books",
+        "current_chunk_plan_id",
+        "ALTER TABLE books ADD COLUMN current_chunk_plan_id TEXT DEFAULT NULL",
+    ),
+]
+
 # 新列：books / characters / voice_map（V1 表）
 _COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     (
@@ -255,4 +345,36 @@ def migrate(conn: sqlite3.Connection) -> int:
         conn.executescript(_SCENE_CHARACTERS_TABLE)
         conn.execute("PRAGMA user_version = 3")
         conn.commit()
+    if version < 4:
+        _migrate_v4(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate_v4(conn: sqlite3.Connection) -> int:
+    """登记 legacy 修订与冻结切块计划，并把旧结果迁成 attempt + 有效指针。
+
+    幂等：ID 由内容指纹推导，重复执行不会新建行、不会改已有 ID。
+    """
+    from storage.identity import backfill_attempts, register_legacy_identity
+
+    conn.executescript(_V4_TABLES)
+    for table, column, ddl in _IDENTITY_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+
+    book_ids = [row[0] for row in conn.execute("SELECT id FROM books").fetchall()]
+    for book_id in book_ids:
+        identity = register_legacy_identity(conn, book_id)
+        already = conn.execute(
+            "SELECT 1 FROM analysis_attempts WHERE book_id = ? LIMIT 1", (book_id,)
+        ).fetchone()
+        if already:
+            continue
+        backfill_attempts(
+            conn,
+            book_id,
+            identity["revision_id"],
+            identity["chunk_plan_id"],
+        )
+    conn.execute("PRAGMA user_version = 4")
+    conn.commit()
+    return 4

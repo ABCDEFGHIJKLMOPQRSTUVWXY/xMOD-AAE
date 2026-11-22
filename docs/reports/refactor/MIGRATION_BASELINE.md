@@ -42,8 +42,9 @@
 | relationships / character_states | 1 / 1 | 关系与角色状态 |
 | processing_history | 1 | `analyze` 阶段，状态 done |
 | settings | 1 | WAL 哨兵行（见 §4） |
+| text_revisions / chunk_plans | 1 / 1 | P1-02 登记的 legacy 修订与冻结切块计划 |
 
-体积：关闭连接后 233,472 B；活跃 WAL 期间主库文件 4,096 B + `-wal` 1,062,992 B。
+体积：关闭连接后 286,720 B（含 P1-02 的 v4 表）；活跃 WAL 期间主库文件 4,096 B + `-wal` 1,236,032 B。
 
 ## 4. 为什么备份不能复制 store.db（实测证据）
 
@@ -51,7 +52,7 @@
 
 ```text
 store.db          4,096 B      ← 几乎空文件
-store.db-wal  1,062,992 B      ← 99.6% 的数据在这里
+store.db-wal  1,236,032 B      ← 99.7% 的数据在这里
 ```
 
 - `backup_database` 的产物读得到 WAL 哨兵行，且没有 `-wal` 伴生文件；
