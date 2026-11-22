@@ -54,6 +54,14 @@
 
 **验收**：现有 `tests/fixtures/golden/chapter_views.json` + `web/src/reader/model.test.ts` 已固定段内相对坐标；P4-01 补 emoji/CRLF 的往返换算用例。
 
+P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
+
+1. **唯一坐标基准是规范文本**：原文去 BOM、`\r\n`/`\r` → `\n` 后的整篇文本（`text_processor/canonical.py`）。偏移一律是码点，不再用「各章 content 拼接」的伪全书坐标。
+2. **可重建范围**：段落带 `span`（去首尾空白后的精确区间）与 `separator`（紧随其后的字面空白），章节另带 `lead`/`tail`，因此 `lead + Σ(text + separator) + tail == 章节原文` 恒成立；段内分段对段落精确铺满（无空隙、无重叠），拼接等于段落原文。
+3. **序言不丢**：首个章节标题之前的内容是 `kind=preface` 的章节，序号顺延；无标题的整篇是单章「全文」。
+4. **三类标识不混用**（`text_processor/coordinates.py`）：`SegmentRef`（修订内文本坐标）、`AnalysisChunkRef`（切块计划内文本区间）、`AudioChunkRef`（缓存键，**不是**文本坐标）。
+5. **码点 ↔ UTF-16 只有两处实现**：后端 `coordinates.py`、前端 `web/src/reader/model.ts`；两侧都用 `docs/contracts/fixtures/coordinates.v1.json` 对拍（pytest 与 vitest 各一次）。交给 DOM 前必须 `codePointToUtf16`，反向用 `utf16ToCodePoint`（落在代理对中间时向下取整到整字符）。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：

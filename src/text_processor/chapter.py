@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 
 
-_PATTERNS: list[re.Pattern[str]] = [
+#: 章节标题样式；canonical 解析器复用同一组样式，避免两套「什么算标题」的定义。
+HEADING_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"第[一二三四五六七八九十百千万\d]+章\s*[^\n]*"),
     re.compile(r"第[一二三四五六七八九十百千万\d]+卷\s*[^\n]*"),
     re.compile(r"Chapter\s+\d+[^\n]*", re.IGNORECASE),
@@ -15,7 +16,7 @@ def split(text: str) -> list[tuple[str, str]]:
     # 高亮偏移量（按 Python 字符数计算）会与 Qt 文档位置逐行错位。
     text = text.replace("\r\n", "\n").replace("\r", "\n")
 
-    for pattern in _PATTERNS:
+    for pattern in HEADING_PATTERNS:
         matches = list(pattern.finditer(text))
         if not matches:
             continue

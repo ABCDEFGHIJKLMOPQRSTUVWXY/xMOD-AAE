@@ -1,14 +1,39 @@
 // buildRuns 黄金对拍：与 Python 端产出（tests/fixtures/golden/chapter_views.json）
 // 共用同一数据。断言：run 拼接 == 段落原文；kind 与分段逐字符一致；
 // 播放区间 [s,e) 切分后 active 覆盖正确。
+//
+// P2-01 追加：码点 ↔ UTF-16 共用样本（docs/contracts/fixtures/coordinates.v1.json）
+// 与 BMP 外字符的 run 切分——后端偏移是码点，DOM 是 UTF-16。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { ChapterView } from '../api/types'
-import { buildRuns, dialogueSpanIndexOf, speakerAt } from './model'
+import type { ChapterView, Paragraph } from '../api/types'
+import {
+  buildRuns,
+  codePointLength,
+  codePointOffsets,
+  codePointSlice,
+  codePointToUtf16,
+  dialogueSpanIndexOf,
+  speakerAt,
+  utf16ToCodePoint,
+} from './model'
 
 function loadGolden(): Record<string, ChapterView> {
   const url = new URL('../../../tests/fixtures/golden/chapter_views.json', import.meta.url)
   return JSON.parse(readFileSync(url, 'utf-8')) as Record<string, ChapterView>
+}
+
+interface CoordinateCase {
+  id: string
+  text: string
+  codePointOffsets: number[]
+  utf16Offsets: number[]
+}
+
+function loadCoordinateCases(): CoordinateCase[] {
+  const url = new URL('../../../docs/contracts/fixtures/coordinates.v1.json', import.meta.url)
+  const payload = JSON.parse(readFileSync(url, 'utf-8')) as { cases: CoordinateCase[] }
+  return payload.cases
 }
 
 describe('buildRuns golden parity', () => {
@@ -21,7 +46,7 @@ describe('buildRuns golden parity', () => {
         const runs = buildRuns(para)
         // 覆盖全段、无空隙
         expect(runs[0].start).toBe(0)
-        expect(runs[runs.length - 1].end).toBe(para.text.length)
+        expect(runs[runs.length - 1].end).toBe(codePointLength(para.text))
         for (let i = 1; i < runs.length; i++) {
           expect(runs[i].start).toBe(runs[i - 1].end)
         }
@@ -62,5 +87,69 @@ describe('buildRuns golden parity', () => {
     expect(dialogueSpanIndexOf(para, 2)).toBeNull() // 旁白
     expect(speakerAt(para, 27)).toBe('张三')
     expect(speakerAt(para, 5)).toBeNull()
+  })
+})
+
+describe('code point / UTF-16 共用样本（与 pytest 同一份 fixture）', () => {
+  for (const item of loadCoordinateCases()) {
+    it(`case ${item.id}: offsets match frozen fixture in both directions`, () => {
+      expect(codePointOffsets(item.text)).toEqual(item.utf16Offsets)
+      item.codePointOffsets.forEach((codePoint, index) => {
+        const utf16 = item.utf16Offsets[index]
+        expect(codePointToUtf16(item.text, codePoint)).toBe(utf16)
+        expect(utf16ToCodePoint(item.text, utf16)).toBe(codePoint)
+      })
+    })
+  }
+
+  it('rejects out-of-range instead of silently clamping', () => {
+    expect(() => codePointToUtf16('ab', 3)).toThrow(RangeError)
+    expect(() => utf16ToCodePoint('ab', 3)).toThrow(RangeError)
+    expect(() => codePointSlice('ab', 0, 3)).toThrow(RangeError)
+  })
+
+  it('floors a UTF-16 offset that lands inside a surrogate pair', () => {
+    expect(codePointToUtf16('🎉x', 1)).toBe(2)
+    expect(utf16ToCodePoint('🎉x', 1)).toBe(0)
+    expect(utf16ToCodePoint('🎉x', 2)).toBe(1)
+  })
+})
+
+describe('BMP 外字符的 run 切分（P2-01）', () => {
+  // 码点：他(0) 说(1) ：(2) “(3) 🎉(4) 好(5) 。(6) ”(7) → 8 个码点、9 个 UTF-16 单元
+  const paragraph: Paragraph = {
+    paraIndex: 1,
+    text: '他说：“🎉好。”',
+    segments: [
+      { start: 0, end: 3, kind: 'narration', speaker: null, speakerId: null },
+      { start: 3, end: 8, kind: 'dialogue', speaker: '张三', speakerId: 7 },
+    ],
+  }
+
+  it('run offsets stay in code points while text slices by UTF-16', () => {
+    const runs = buildRuns(paragraph)
+    expect(paragraph.text.length).toBe(9)
+    expect(runs[0].start).toBe(0)
+    expect(runs[runs.length - 1].end).toBe(8)
+    for (let i = 1; i < runs.length; i++) {
+      expect(runs[i].start).toBe(runs[i - 1].end)
+    }
+    expect(runs.map((r) => r.text).join('')).toBe(paragraph.text)
+    expect(runs.find((r) => r.kind === 'dialogue')?.text).toBe('“🎉好。”')
+  })
+
+  it('playback highlight in code points marks exactly the emoji', () => {
+    const runs = buildRuns(paragraph, { start: 4, end: 5 })
+    const active = runs.filter((r) => r.active)
+    expect(active).toHaveLength(1)
+    expect(active[0].text).toBe('🎉')
+    expect(runs.map((r) => r.text).join('')).toBe(paragraph.text)
+  })
+
+  it('codePointSlice equals python text[start:end]', () => {
+    expect(codePointSlice('🎉x', 0, 1)).toBe('🎉')
+    expect(codePointSlice('🎉x', 1, 2)).toBe('x')
+    expect(dialogueSpanIndexOf(paragraph, 4)).toBe(0)
+    expect(speakerAt(paragraph, 4)).toBe('张三')
   })
 })

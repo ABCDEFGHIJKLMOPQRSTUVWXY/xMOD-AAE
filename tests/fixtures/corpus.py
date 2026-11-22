@@ -34,6 +34,21 @@ IDENTITY_REVEAL = (
 )
 
 
+#: 序言：首个章节标题之前还有内容（旧解析器会丢掉）。
+PREFACE = "《残卷》\n\n作者：某人\n\n第一章 起\n\n风起了。\n"
+
+#: 1—2 字的段落与对白（旧解析器丢弃不足 5 字的段落）。
+SHORT_LINES = "第一章 短\n\n嗯。\n\n“嗯。”\n\n。\n"
+
+#: 嵌套引号：外层对白里还包着一层单引号。
+NESTED_QUOTES = "第一章 对话\n\n他说：“她只说了一句‘别等’，就走了。”\n\n她没接话。\n"
+
+#: BMP 外字符（emoji、扩展汉字）：码点与 UTF-16 下标不同。
+EXTENSION_B = "第一章 生僻\n\n“𠮷野家？”他念错了一个字。\n\n𰻞面摊前人很多。\n"
+
+#: 混合换行：CRLF、CR、LF 同文件。
+CRLF_MIXED = "第一章 换行\r\n\r\n第一段。\r\n\r\n第二段。\r第三段。\r\n"
+
 def write_file(path: str, text: str, encoding: str = "utf-8") -> str:
     """按指定编码写文本（GBK 场景用于验证编码探测路径）。"""
     with open(path, "w", encoding=encoding, newline="\n") as handle:

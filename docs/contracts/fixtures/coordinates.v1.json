@@ -1,0 +1,49 @@
+{
+  "version": "v1",
+  "note": "P2-01 共用坐标样本：后端偏移是 Python 码点，浏览器 DOM 是 UTF-16。两侧各实现一次换算，都对本文件对拍。",
+  "cases": [
+    {
+      "id": "ascii",
+      "text": "abc",
+      "codePointOffsets": [0, 1, 2, 3],
+      "utf16Offsets": [0, 1, 2, 3]
+    },
+    {
+      "id": "emoji",
+      "text": "🎉x",
+      "codePointOffsets": [0, 1, 2],
+      "utf16Offsets": [0, 2, 3]
+    },
+    {
+      "id": "extension_b_single",
+      "text": "𰻞",
+      "codePointOffsets": [0, 1],
+      "utf16Offsets": [0, 2]
+    },
+    {
+      "id": "extension_b_mixed",
+      "text": "𠮷野家",
+      "codePointOffsets": [0, 1, 2, 3],
+      "utf16Offsets": [0, 2, 3, 4]
+    },
+    {
+      "id": "crlf_normalized",
+      "text": "第一章 换行\n\n第一段。\n\n第二段。\n第三段。\n",
+      "rawText": "第一章 换行\r\n\r\n第一段。\r\n\r\n第二段。\r第三段。\r\n",
+      "codePointOffsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+      "utf16Offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    },
+    {
+      "id": "nested_quotes",
+      "text": "他说：“她只说了一句‘别等’，就走了。”",
+      "codePointOffsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+      "utf16Offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    },
+    {
+      "id": "repeated_dialogue",
+      "text": "“好。”\n\n“好。”",
+      "codePointOffsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      "utf16Offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    }
+  ]
+}

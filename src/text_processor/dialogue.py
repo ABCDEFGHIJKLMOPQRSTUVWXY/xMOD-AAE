@@ -25,7 +25,7 @@ _QUOTE_PAIRS: list[tuple[str, str]] = [
 ]
 
 
-def _find_quotes(text: str) -> list[tuple[int, int]]:
+def _find_quotes(text: str, min_quote_len: int = 3) -> list[tuple[int, int]]:
     results: list[tuple[int, int]] = []
     stack: list[tuple[str, int]] = []
     i = 0
@@ -36,7 +36,7 @@ def _find_quotes(text: str) -> list[tuple[int, int]]:
                 if ch == open_char:
                     if stack and stack[-1][0] == open_char:
                         start_pos = stack.pop()[1]
-                        if start_pos + 1 < i and (i - start_pos - 1) >= 3:
+                        if start_pos + 1 < i and (i - start_pos - 1) >= min_quote_len:
                             results.append((start_pos + 1, i))
                     else:
                         stack.append((open_char, i))
@@ -47,7 +47,7 @@ def _find_quotes(text: str) -> list[tuple[int, int]]:
                     break
                 elif ch == close_char and stack and stack[-1][0] == close_char:
                     start_pos = stack.pop()[1]
-                    if start_pos + 1 < i and (i - start_pos - 1) >= 3:
+                    if start_pos + 1 < i and (i - start_pos - 1) >= min_quote_len:
                         results.append((start_pos + 1, i))
                     break
         i += 1
@@ -141,6 +141,7 @@ def _validate_segments(
 def _resolve_overlaps(
     quotes: list[tuple[int, int]],
     colons: list[tuple[int, int]],
+    min_span_len: int = 2,
 ) -> list[tuple[int, int]]:
     colons_set = set(colons)
     all_spans: list[tuple[int, int, bool]] = []
@@ -178,14 +179,24 @@ def _resolve_overlaps(
             else:
                 resolved[-1] = (last_start, end, last_is_quote)
 
-    return [(s, e) for s, e, _ in resolved if s < e and (e - s) >= 2]
+    return [(s, e) for s, e, _ in resolved if s < e and (e - s) >= min_span_len]
 
 
-def extract_spans(paragraph: str) -> list[DialogueSegment]:
-    quotes = _find_quotes(paragraph)
+def extract_spans(
+    paragraph: str,
+    min_quote_len: int = 3,
+    min_span_len: int = 2,
+) -> list[DialogueSegment]:
+    """段内分段。
+
+    默认参数是旧解析语义（引号内至少 3 字、分段至少 2 字），保持冻结；
+    规范解析器（text_processor/canonical.py）显式传 1/1，好让「“嗯。”」这类
+    短对白仍被判为对白而不是旁白——「短对白不丢」是 P2 的硬门槛。
+    """
+    quotes = _find_quotes(paragraph, min_quote_len)
     colon_dialogues = _find_colon_dialogue_spans(paragraph)
 
-    resolved_spans = _resolve_overlaps(quotes, colon_dialogues)
+    resolved_spans = _resolve_overlaps(quotes, colon_dialogues, min_span_len)
     segments = _merge_segments(paragraph, resolved_spans)
     return _validate_segments(paragraph, segments)
 

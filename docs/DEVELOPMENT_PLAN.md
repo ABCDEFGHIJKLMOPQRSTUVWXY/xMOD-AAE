@@ -173,7 +173,7 @@ M1 验收：候选计算、持久任务、人工覆盖与原子提交联通；�
 
 ### P2-01 实现完整规范文本与坐标转换
 
-- 状态：待开始；主责：后端/前端；规模：M；依赖：P0-03、P0-04、P0-05。
+- 状态：完成（2026-11-22，交付 `src/text_processor/canonical.py`（纯函数解析器，`PARSER_VERSION=canonical-v1`）、`src/text_processor/coordinates.py`（三类标识 + 码点/UTF-16）、`docs/contracts/fixtures/coordinates.v1.json`（两端共用样本）、`web/src/reader/model.ts`；测试 `tests/test_canonical.py`（54 条）、`web/src/reader/model.test.ts`（17 条）；验证：全量 pytest 434 passed、vitest 17 passed、`vue-tsc -b` 与 `vite build` 通过。**旧 `parse_book_text` 语义未改**：新解析器只以纯函数形式提供，接入新修订与人工映射属于 P2-02）；主责：后端/前端；规模：M；依赖：P0-03、P0-04、P0-05。
 - 范围：`text_processor/`、`parse_book_text`、Web `reader/model.ts`。
 - 实施：保留全部非空短段/对白和序言；定义分隔符及可重建范围；统一核心码点坐标，Web 显式转 UTF-16；拆开原文 segment、analysis chunk、audio chunk 概念。
 - 交付：纯文本函数、坐标转换与共用样本；此任务可与 P1 并行，但新解析器尚不写正式旧修订。
