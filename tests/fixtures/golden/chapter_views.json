@@ -1,0 +1,1379 @@
+{
+  "chapter_0": {
+    "bookId": "fixture-book",
+    "chapterIndex": 0,
+    "title": "第一章 归乡",
+    "totalChapters": 100,
+    "paragraphs": [
+      {
+        "paraIndex": 0,
+        "text": "第一章 归乡",
+        "segments": [
+          {
+            "start": 0,
+            "end": 6,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 1,
+        "text": "夕阳西下，村口的槐树投下长长的影子，晚风里飘着炊烟的气味。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 29,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 2,
+        "text": "张三远远望见山路尽头的人影，扭头对身边的李四说：“是他回来了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 25,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 25,
+            "end": 31,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 31,
+            "end": 32,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 3,
+        "text": "张三：“你可算回来了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 4,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 4,
+            "end": 11,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 11,
+            "end": 12,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 4,
+        "text": "李四：“这些年在外头，吃了不少苦吧？”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 4,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 4,
+            "end": 18,
+            "kind": "dialogue",
+            "speaker": "李四",
+            "speakerId": 2
+          },
+          {
+            "start": 18,
+            "end": 19,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 5,
+        "text": "张三看着李四，咧嘴笑了笑。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 13,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 6,
+        "text": "“你来了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 1,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 1,
+            "end": 5,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 5,
+            "end": 6,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 7,
+        "text": "“嗯，我回来了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 1,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 1,
+            "end": 8,
+            "kind": "dialogue",
+            "speaker": "李四",
+            "speakerId": 2
+          },
+          {
+            "start": 8,
+            "end": 9,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 8,
+        "text": "“最近好吗？”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 1,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 1,
+            "end": 6,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 6,
+            "end": 7,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 9,
+        "text": "李耀从山路上走来，一身洗得发白的旧袍子，少年模样，肩上背着一个鼓鼓囊囊的包袱。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 39,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 10,
+        "text": "张三迎上去，拱手道：“李师兄，师父等你多时了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 11,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 11,
+            "end": 23,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 23,
+            "end": 24,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 11,
+        "text": "李耀还了一礼：“张师兄辛苦了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 8,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 8,
+            "end": 15,
+            "kind": "dialogue",
+            "speaker": "李耀",
+            "speakerId": 3
+          },
+          {
+            "start": 15,
+            "end": 16,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 12,
+        "text": "李四搓着手，笑呵呵地说：“小相公，快进屋喝碗热茶。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 13,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 13,
+            "end": 25,
+            "kind": "dialogue",
+            "speaker": "李四",
+            "speakerId": 2
+          },
+          {
+            "start": 25,
+            "end": 26,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 13,
+        "text": "铁柱蹲在墙根下抽着旱烟，半晌才闷声开口：“这事儿怕是没那么简单。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 21,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 21,
+            "end": 32,
+            "kind": "dialogue",
+            "speaker": "铁柱",
+            "speakerId": 4
+          },
+          {
+            "start": 32,
+            "end": 33,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      }
+    ],
+    "chunks": [
+      {
+        "index": 0,
+        "paraIndex": 0,
+        "start": 0,
+        "end": 6,
+        "text": "第一章 归乡",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 1,
+        "paraIndex": 1,
+        "start": 0,
+        "end": 29,
+        "text": "夕阳西下，村口的槐树投下长长的影子，晚风里飘着炊烟的气味。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 2,
+        "paraIndex": 2,
+        "start": 0,
+        "end": 25,
+        "text": "张三远远望见山路尽头的人影，扭头对身边的李四说：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 3,
+        "paraIndex": 2,
+        "start": 25,
+        "end": 31,
+        "text": "是他回来了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 4,
+        "paraIndex": 2,
+        "start": 31,
+        "end": 32,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 5,
+        "paraIndex": 3,
+        "start": 0,
+        "end": 4,
+        "text": "张三：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 6,
+        "paraIndex": 3,
+        "start": 4,
+        "end": 11,
+        "text": "你可算回来了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 7,
+        "paraIndex": 3,
+        "start": 11,
+        "end": 12,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 8,
+        "paraIndex": 4,
+        "start": 0,
+        "end": 4,
+        "text": "李四：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 9,
+        "paraIndex": 4,
+        "start": 4,
+        "end": 18,
+        "text": "这些年在外头，吃了不少苦吧？",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiaNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 10,
+        "paraIndex": 4,
+        "start": 18,
+        "end": 19,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 11,
+        "paraIndex": 5,
+        "start": 0,
+        "end": 13,
+        "text": "张三看着李四，咧嘴笑了笑。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 12,
+        "paraIndex": 6,
+        "start": 0,
+        "end": 1,
+        "text": "“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 13,
+        "paraIndex": 6,
+        "start": 1,
+        "end": 5,
+        "text": "你来了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 14,
+        "paraIndex": 6,
+        "start": 5,
+        "end": 6,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 15,
+        "paraIndex": 7,
+        "start": 0,
+        "end": 1,
+        "text": "“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 16,
+        "paraIndex": 7,
+        "start": 1,
+        "end": 8,
+        "text": "嗯，我回来了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiaNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 17,
+        "paraIndex": 7,
+        "start": 8,
+        "end": 9,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 18,
+        "paraIndex": 8,
+        "start": 0,
+        "end": 1,
+        "text": "“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 19,
+        "paraIndex": 8,
+        "start": 1,
+        "end": 6,
+        "text": "最近好吗？",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 20,
+        "paraIndex": 8,
+        "start": 6,
+        "end": 7,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 21,
+        "paraIndex": 9,
+        "start": 0,
+        "end": 39,
+        "text": "李耀从山路上走来，一身洗得发白的旧袍子，少年模样，肩上背着一个鼓鼓囊囊的包袱。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 22,
+        "paraIndex": 10,
+        "start": 0,
+        "end": 11,
+        "text": "张三迎上去，拱手道：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 23,
+        "paraIndex": 10,
+        "start": 11,
+        "end": 23,
+        "text": "李师兄，师父等你多时了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 24,
+        "paraIndex": 10,
+        "start": 23,
+        "end": 24,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 25,
+        "paraIndex": 11,
+        "start": 0,
+        "end": 8,
+        "text": "李耀还了一礼：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 26,
+        "paraIndex": 11,
+        "start": 8,
+        "end": 15,
+        "text": "张师兄辛苦了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 27,
+        "paraIndex": 11,
+        "start": 15,
+        "end": 16,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 28,
+        "paraIndex": 12,
+        "start": 0,
+        "end": 13,
+        "text": "李四搓着手，笑呵呵地说：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 29,
+        "paraIndex": 12,
+        "start": 13,
+        "end": 25,
+        "text": "小相公，快进屋喝碗热茶。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiaNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 30,
+        "paraIndex": 12,
+        "start": 25,
+        "end": 26,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 31,
+        "paraIndex": 13,
+        "start": 0,
+        "end": 21,
+        "text": "铁柱蹲在墙根下抽着旱烟，半晌才闷声开口：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 32,
+        "paraIndex": 13,
+        "start": 21,
+        "end": 32,
+        "text": "这事儿怕是没那么简单。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunfengNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 33,
+        "paraIndex": 13,
+        "start": 32,
+        "end": 33,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      }
+    ]
+  },
+  "chapter_1": {
+    "bookId": "fixture-book",
+    "chapterIndex": 1,
+    "title": "第二章 夜话",
+    "totalChapters": 100,
+    "paragraphs": [
+      {
+        "paraIndex": 0,
+        "text": "第二章 夜话",
+        "segments": [
+          {
+            "start": 0,
+            "end": 6,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 1,
+        "text": "入夜，李家正堂点起了油灯，昏黄的光映着一桌粗茶淡饭。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 26,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 2,
+        "text": "张三给李耀斟了碗茶，问道：“路上可还太平？”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 14,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 14,
+            "end": 21,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 21,
+            "end": 22,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 3,
+        "text": "“还好，就是听说北边闹了妖物。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 1,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 1,
+            "end": 15,
+            "kind": "dialogue",
+            "speaker": "李耀",
+            "speakerId": 3
+          },
+          {
+            "start": 15,
+            "end": 16,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 4,
+        "text": "李四接话：“妖物？村北的乱葬岗最近确实不太平，夜里有动静。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 6,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 6,
+            "end": 29,
+            "kind": "dialogue",
+            "speaker": "李四",
+            "speakerId": 2
+          },
+          {
+            "start": 29,
+            "end": 30,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 5,
+        "text": "铁柱闷声道：“我在乱葬岗住了几十年，从没见过那种脚印。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 7,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 7,
+            "end": 27,
+            "kind": "dialogue",
+            "speaker": "铁柱",
+            "speakerId": 4
+          },
+          {
+            "start": 27,
+            "end": 28,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 6,
+        "text": "张三皱眉：“那依你之见？”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 6,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 6,
+            "end": 12,
+            "kind": "dialogue",
+            "speaker": "张三",
+            "speakerId": 1
+          },
+          {
+            "start": 12,
+            "end": 13,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 7,
+        "text": "铁柱敲了敲烟杆：“明日我去看看。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 9,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 9,
+            "end": 16,
+            "kind": "dialogue",
+            "speaker": "铁柱",
+            "speakerId": 4
+          },
+          {
+            "start": 16,
+            "end": 17,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 8,
+        "text": "李耀放下茶碗：“我也去。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 8,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 8,
+            "end": 12,
+            "kind": "dialogue",
+            "speaker": "李耀",
+            "speakerId": 3
+          },
+          {
+            "start": 12,
+            "end": 13,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      }
+    ],
+    "chunks": [
+      {
+        "index": 0,
+        "paraIndex": 0,
+        "start": 0,
+        "end": 6,
+        "text": "第二章 夜话",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 1,
+        "paraIndex": 1,
+        "start": 0,
+        "end": 26,
+        "text": "入夜，李家正堂点起了油灯，昏黄的光映着一桌粗茶淡饭。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 2,
+        "paraIndex": 2,
+        "start": 0,
+        "end": 14,
+        "text": "张三给李耀斟了碗茶，问道：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 3,
+        "paraIndex": 2,
+        "start": 14,
+        "end": 21,
+        "text": "路上可还太平？",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 4,
+        "paraIndex": 2,
+        "start": 21,
+        "end": 22,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 5,
+        "paraIndex": 3,
+        "start": 0,
+        "end": 1,
+        "text": "“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 6,
+        "paraIndex": 3,
+        "start": 1,
+        "end": 15,
+        "text": "还好，就是听说北边闹了妖物。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 7,
+        "paraIndex": 3,
+        "start": 15,
+        "end": 16,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 8,
+        "paraIndex": 4,
+        "start": 0,
+        "end": 6,
+        "text": "李四接话：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 9,
+        "paraIndex": 4,
+        "start": 6,
+        "end": 29,
+        "text": "妖物？村北的乱葬岗最近确实不太平，夜里有动静。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiaNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 10,
+        "paraIndex": 4,
+        "start": 29,
+        "end": 30,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 11,
+        "paraIndex": 5,
+        "start": 0,
+        "end": 7,
+        "text": "铁柱闷声道：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 12,
+        "paraIndex": 5,
+        "start": 7,
+        "end": 27,
+        "text": "我在乱葬岗住了几十年，从没见过那种脚印。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunfengNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 13,
+        "paraIndex": 5,
+        "start": 27,
+        "end": 28,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 14,
+        "paraIndex": 6,
+        "start": 0,
+        "end": 6,
+        "text": "张三皱眉：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 15,
+        "paraIndex": 6,
+        "start": 6,
+        "end": 12,
+        "text": "那依你之见？",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunjianNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 16,
+        "paraIndex": 6,
+        "start": 12,
+        "end": 13,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 17,
+        "paraIndex": 7,
+        "start": 0,
+        "end": 9,
+        "text": "铁柱敲了敲烟杆：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 18,
+        "paraIndex": 7,
+        "start": 9,
+        "end": 16,
+        "text": "明日我去看看。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunfengNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 19,
+        "paraIndex": 7,
+        "start": 16,
+        "end": 17,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 20,
+        "paraIndex": 8,
+        "start": 0,
+        "end": 8,
+        "text": "李耀放下茶碗：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 21,
+        "paraIndex": 8,
+        "start": 8,
+        "end": 12,
+        "text": "我也去。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 22,
+        "paraIndex": 8,
+        "start": 12,
+        "end": 13,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      }
+    ]
+  },
+  "chapter_99": {
+    "bookId": "fixture-book",
+    "chapterIndex": 99,
+    "title": "第一百章 故人",
+    "totalChapters": 100,
+    "paragraphs": [
+      {
+        "paraIndex": 0,
+        "text": "第一百章 故人",
+        "segments": [
+          {
+            "start": 0,
+            "end": 7,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 1,
+        "text": "又是一年大雪，李耀重返天玄门。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 15,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 2,
+        "text": "山门前的石阶上，一个佝偻的身影拄着铁拐，正是铁柱。",
+        "segments": [
+          {
+            "start": 0,
+            "end": 25,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 3,
+        "text": "铁柱抬头，浑浊的眼睛里闪过光：“老朽等了这么多年，总算把你们等回来了。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 16,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 16,
+            "end": 35,
+            "kind": "dialogue",
+            "speaker": "铁柱",
+            "speakerId": 4
+          },
+          {
+            "start": 35,
+            "end": 36,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 4,
+        "text": "李耀鼻子一酸：“铁柱叔，当年多亏了你。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 8,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 8,
+            "end": 19,
+            "kind": "dialogue",
+            "speaker": "李耀",
+            "speakerId": 3
+          },
+          {
+            "start": 19,
+            "end": 20,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      },
+      {
+        "paraIndex": 5,
+        "text": "铁柱摆摆手：“说这些做什么，进屋吧，酒还温着。”",
+        "segments": [
+          {
+            "start": 0,
+            "end": 7,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          },
+          {
+            "start": 7,
+            "end": 23,
+            "kind": "dialogue",
+            "speaker": "铁柱",
+            "speakerId": 4
+          },
+          {
+            "start": 23,
+            "end": 24,
+            "kind": "narration",
+            "speaker": null,
+            "speakerId": null
+          }
+        ]
+      }
+    ],
+    "chunks": [
+      {
+        "index": 0,
+        "paraIndex": 0,
+        "start": 0,
+        "end": 7,
+        "text": "第一百章 故人",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 1,
+        "paraIndex": 1,
+        "start": 0,
+        "end": 15,
+        "text": "又是一年大雪，李耀重返天玄门。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 2,
+        "paraIndex": 2,
+        "start": 0,
+        "end": 25,
+        "text": "山门前的石阶上，一个佝偻的身影拄着铁拐，正是铁柱。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 3,
+        "paraIndex": 3,
+        "start": 0,
+        "end": 16,
+        "text": "铁柱抬头，浑浊的眼睛里闪过光：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 4,
+        "paraIndex": 3,
+        "start": 16,
+        "end": 35,
+        "text": "老朽等了这么多年，总算把你们等回来了。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunfengNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 5,
+        "paraIndex": 3,
+        "start": 35,
+        "end": 36,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 6,
+        "paraIndex": 4,
+        "start": 0,
+        "end": 8,
+        "text": "李耀鼻子一酸：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 7,
+        "paraIndex": 4,
+        "start": 8,
+        "end": 19,
+        "text": "铁柱叔，当年多亏了你。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunxiNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 8,
+        "paraIndex": 4,
+        "start": 19,
+        "end": 20,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 9,
+        "paraIndex": 5,
+        "start": 0,
+        "end": 7,
+        "text": "铁柱摆摆手：“",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 10,
+        "paraIndex": 5,
+        "start": 7,
+        "end": 23,
+        "text": "说这些做什么，进屋吧，酒还温着。",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-YunfengNeural",
+        "voiceParams": null
+      },
+      {
+        "index": 11,
+        "paraIndex": 5,
+        "start": 23,
+        "end": 24,
+        "text": "”",
+        "driver": "edge-tts",
+        "voiceId": "zh-CN-XiaoxiaoNeural",
+        "voiceParams": null
+      }
+    ]
+  }
+}

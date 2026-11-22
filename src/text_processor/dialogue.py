@@ -150,32 +150,35 @@ def _resolve_overlaps(
         all_spans.append((*c, False))
     all_spans.sort(key=lambda x: (x[0], x[1]))
 
-    resolved: list[tuple[int, int]] = []
+    resolved: list[tuple[int, int, bool]] = []
     for start, end, is_quote in all_spans:
         if not resolved:
-            resolved.append((start, end))
+            resolved.append((start, end, is_quote))
             continue
 
-        last_start, last_end = resolved[-1]
+        last_start, last_end, last_is_quote = resolved[-1]
         if start >= last_end:
-            resolved.append((start, end))
+            resolved.append((start, end, is_quote))
             continue
 
         if is_quote:
+            # 嵌套引号：内层引号被外层引号完全包含，外层 span 已覆盖，直接跳过
+            if last_is_quote and end <= last_end:
+                continue
             if start > last_start:
-                resolved[-1] = (last_start, start)
-                resolved.append((start, end))
+                resolved[-1] = (last_start, start, last_is_quote)
+                resolved.append((start, end, True))
             else:
-                resolved[-1] = (start, max(last_end, end))
+                resolved[-1] = (start, max(last_end, end), True)
         else:
             if end <= last_end:
                 continue
             if start > last_start:
-                resolved.append((last_end, end))
+                resolved.append((last_end, end, False))
             else:
-                resolved[-1] = (last_start, end)
+                resolved[-1] = (last_start, end, last_is_quote)
 
-    return [(s, e) for s, e in resolved if s < e and (e - s) >= 2]
+    return [(s, e) for s, e, _ in resolved if s < e and (e - s) >= 2]
 
 
 def extract_spans(paragraph: str) -> list[DialogueSegment]:

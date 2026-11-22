@@ -8,6 +8,27 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import pyqtSignal, Qt
 from PyQt6.QtGui import QFont
 
+_NARRATOR_NAMES = {"旁白", "叙述者", "_narrator_", "说书人", "说书"}
+_NARRATOR_ROLES = {"旁白", "叙述者"}
+
+
+def sort_characters(characters: list[dict]) -> list[dict]:
+    """角色排序：旁白/叙述者最顶，其次主角，其余按名字稳定排序。"""
+    def key(char: dict) -> tuple[int, str]:
+        name = str(
+            char.get("name") or char.get("canonical_name") or ""
+        ).strip()
+        role = str(char.get("role_type") or "").strip()
+        if name in _NARRATOR_NAMES or role in _NARRATOR_ROLES:
+            rank = 0
+        elif role == "主角":
+            rank = 1
+        else:
+            rank = 2
+        return (rank, name)
+
+    return sorted(characters, key=key)
+
 
 class CharacterPanel(QWidget):
     voice_changed = pyqtSignal(str, str, str, object)  # (speaker, driver, voice_id, voice_params)
@@ -76,7 +97,7 @@ class CharacterPanel(QWidget):
         self._available_voices = available_voices
 
     def set_characters(self, characters: list[dict]) -> None:
-        self._characters = characters
+        self._characters = sort_characters(characters)
         self._list.clear()
 
         if not characters:

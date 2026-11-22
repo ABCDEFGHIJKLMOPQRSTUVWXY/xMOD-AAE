@@ -1,5 +1,7 @@
 # Ai Audio Engine Studio Desktop
 
+> 历史产品规划。2026-11-22 起，本轮重构采用 Vue Web + 本地 FastAPI，保留 Python、SQLite 和现有 LLM/TTS 接入；执行范围与验收以 [重构方案](docs/REFACTOR_PLAN.md) 为准。下列远期功能不自动纳入本轮重构。
+
 定位：
 
 AI有声阅读引擎

@@ -95,6 +95,11 @@ class CharacterStore:
         )
         conn.commit()
 
+        # ── V2 幂等迁移：新表 + 新列（storage.migrations）────────────
+        from storage.migrations import migrate
+
+        migrate(conn)
+
     def close(self):
         """Close the underlying SQLite connection, if open."""
         if self._conn is not None:
@@ -144,6 +149,82 @@ class CharacterStore:
             conn.rollback()
             raise
 
+    def upsert_character_profile(self, book_id: str, profile) -> int:
+        """按 name/canonical_name 幂等 upsert 角色画像。
+
+        V2 分析后使用：保留角色 id 及其关联（aliases/segments.speaker_id），
+        不删除重建。返回角色 id。
+        """
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT id FROM characters WHERE book_id = ? AND "
+                "(name = ? OR canonical_name = ?) LIMIT 1",
+                (book_id, profile.name, profile.name),
+            ).fetchone()
+            payload = json.dumps(
+                {
+                    "name": profile.name,
+                    "gender": profile.gender,
+                    "age_group": profile.age_group,
+                    "personality": profile.personality,
+                    "role_type": profile.role_type,
+                    "speaking_style": profile.speaking_style,
+                    "summary": profile.summary,
+                    "voice_id": profile.voice_id,
+                },
+                ensure_ascii=False,
+            )
+            if existing:
+                conn.execute(
+                    """UPDATE characters
+                       SET name = ?, gender = ?, age_group = ?, personality = ?,
+                           role_type = ?, speaking_style = ?, summary = ?,
+                           voice_id = ?, profile_json = ?,
+                           canonical_name = CASE
+                               WHEN canonical_name = '' THEN ? ELSE canonical_name END
+                       WHERE id = ?""",
+                    (
+                        profile.name,
+                        profile.gender,
+                        profile.age_group,
+                        json.dumps(profile.personality, ensure_ascii=False),
+                        profile.role_type,
+                        profile.speaking_style,
+                        profile.summary,
+                        profile.voice_id,
+                        payload,
+                        profile.name,
+                        existing["id"],
+                    ),
+                )
+                conn.commit()
+                return existing["id"]
+            cur = conn.execute(
+                """INSERT INTO characters
+                   (book_id, name, canonical_name, gender, age_group, personality,
+                    role_type, speaking_style, summary, voice_id, profile_json, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')""",
+                (
+                    book_id,
+                    profile.name,
+                    profile.name,
+                    profile.gender,
+                    profile.age_group,
+                    json.dumps(profile.personality, ensure_ascii=False),
+                    profile.role_type,
+                    profile.speaking_style,
+                    profile.summary,
+                    profile.voice_id,
+                    payload,
+                ),
+            )
+            conn.commit()
+            return cur.lastrowid
+        except Exception:
+            conn.rollback()
+            raise
+
     def get_characters(self, book_id: str) -> list[dict]:
         try:
             conn = self._connect()
@@ -181,25 +262,32 @@ class CharacterStore:
             conn.execute(
                 """UPDATE characters
                    SET voice_id = ?, driver = ?, voice_params = ?
-                   WHERE book_id = ? AND name = ?""",
+                   WHERE book_id = ? AND (name = ? OR canonical_name = ?)""",
                 (
                     voice_id,
                     driver,
                     json.dumps(voice_params or {}, ensure_ascii=False),
                     book_id,
+                    speaker_name,
                     speaker_name,
                 ),
             )
             conn.execute(
                 """INSERT OR REPLACE INTO voice_map
-                   (book_id, speaker_name, voice_id, driver, voice_params)
-                   VALUES (?, ?, ?, ?, ?)""",
+                   (book_id, speaker_name, voice_id, driver, voice_params, character_id)
+                   VALUES (?, ?, ?, ?, ?,
+                       (SELECT id FROM characters
+                        WHERE book_id = ? AND (name = ? OR canonical_name = ?)
+                        LIMIT 1))""",
                 (
                     book_id,
                     speaker_name,
                     voice_id,
                     driver,
                     json.dumps(voice_params or {}, ensure_ascii=False),
+                    book_id,
+                    speaker_name,
+                    speaker_name,
                 ),
             )
             conn.commit()
@@ -291,14 +379,22 @@ class CharacterStore:
                     driver = "edge-tts"
                     voice_params = None
                 conn.execute(
-                    "INSERT INTO voice_map (book_id, speaker_name, voice_id, driver, voice_params) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    """INSERT INTO voice_map
+                       (book_id, speaker_name, voice_id, driver, voice_params,
+                        character_id)
+                       VALUES (?, ?, ?, ?, ?,
+                           (SELECT id FROM characters
+                            WHERE book_id = ? AND (name = ? OR canonical_name = ?)
+                            LIMIT 1))""",
                     (
                         book_id,
                         speaker_name,
                         voice_id,
                         driver,
                         json.dumps(voice_params or {}, ensure_ascii=False),
+                        book_id,
+                        speaker_name,
+                        speaker_name,
                     ),
                 )
             conn.commit()

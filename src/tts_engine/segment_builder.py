@@ -19,6 +19,7 @@ class ChunkInfo:
     driver_id: str = ""
     voice_params: dict | None = None
     speaker: str = ""
+    failed: bool = False
 
 
 _SPLIT_RE = re.compile(r"([，；。！？、：])")

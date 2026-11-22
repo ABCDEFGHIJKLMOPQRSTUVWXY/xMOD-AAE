@@ -1,0 +1,258 @@
+# -*- coding: utf-8 -*-
+"""SQLite 幂等迁移（参考文档 §20、§21）。
+
+沿用 V1 ``_ensure_column`` 列守卫机制 + ``PRAGMA user_version`` 版本化。
+- 新表：``CREATE TABLE IF NOT EXISTS``
+- 新列：按列名守卫的 ``ALTER TABLE ADD COLUMN``
+- 只增不改：V1 旧库（books/characters/voice_map/settings）原样保留
+
+调用约定：在 ``CharacterStore.init_db()`` 完成 V1 建表/迁移后调用
+``migrate(conn)``；本模块不依赖 character_store，可独立对任意连接执行。
+"""
+from __future__ import annotations
+
+import sqlite3
+
+CURRENT_VERSION = 3
+
+# 依赖顺序：books → chapters → scenes → characters → segments →
+# character_aliases → character_states → relationships → narrative_states →
+# analysis_results → processing_history → memory_items → analysis_versions
+_V2_TABLES = """
+CREATE TABLE IF NOT EXISTS chapters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS scenes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE,
+    scene_index INTEGER NOT NULL DEFAULT 0,
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    location TEXT DEFAULT '',
+    time_context TEXT DEFAULT '',
+    summary TEXT DEFAULT '',
+    current_event TEXT DEFAULT '',
+    emotional_context TEXT DEFAULT '',
+    confidence REAL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chapter_id INTEGER NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+    segment_index INTEGER NOT NULL DEFAULT 0,
+    type TEXT NOT NULL DEFAULT 'narration',
+    text TEXT NOT NULL DEFAULT '',
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    global_start INTEGER NOT NULL DEFAULT 0,
+    global_end INTEGER NOT NULL DEFAULT 0,
+    para_index INTEGER NOT NULL DEFAULT 0,
+    span_index INTEGER NOT NULL DEFAULT 0,
+    speaker_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
+    scene_id INTEGER REFERENCES scenes(id) ON DELETE SET NULL,
+    speaker_source TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS character_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL,
+    alias_type TEXT DEFAULT 'nickname',
+    confidence REAL DEFAULT 0.0,
+    source TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS character_states (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    scene_id INTEGER REFERENCES scenes(id) ON DELETE SET NULL,
+    state_type TEXT NOT NULL,
+    state_value TEXT NOT NULL DEFAULT '',
+    source_segment_id INTEGER DEFAULT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    character_a INTEGER,
+    character_b INTEGER,
+    relationship_type TEXT DEFAULT '',
+    status TEXT DEFAULT '',
+    confidence REAL DEFAULT 0.0,
+    source_segment_id INTEGER DEFAULT NULL,
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS narrative_states (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chunk_id TEXT NOT NULL,
+    current_scene_id INTEGER DEFAULT NULL,
+    summary TEXT DEFAULT '',
+    state_json TEXT DEFAULT '{}',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS analysis_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chunk_id TEXT NOT NULL,
+    analysis_version_id INTEGER REFERENCES analysis_versions(id) ON DELETE SET NULL,
+    result_json TEXT DEFAULT '{}',
+    status TEXT DEFAULT 'ok',
+    confidence REAL DEFAULT 0.0,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS processing_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chunk_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    started_at TEXT DEFAULT (datetime('now')),
+    finished_at TEXT DEFAULT '',
+    error_message TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS memory_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    item_type TEXT DEFAULT 'fact',
+    entity_id TEXT DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    priority INTEGER DEFAULT 0,
+    last_used_chunk INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'active'
+);
+
+CREATE TABLE IF NOT EXISTS analysis_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    version_name TEXT NOT NULL,
+    model_name TEXT DEFAULT '',
+    prompt_version TEXT DEFAULT '',
+    analyzer_version TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    status TEXT DEFAULT 'running'
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapters_book ON chapters(book_id);
+CREATE INDEX IF NOT EXISTS idx_segments_chapter ON segments(chapter_id);
+CREATE INDEX IF NOT EXISTS idx_segments_speaker ON segments(speaker_id);
+CREATE INDEX IF NOT EXISTS idx_scenes_book ON scenes(book_id);
+CREATE INDEX IF NOT EXISTS idx_results_book_chunk ON analysis_results(book_id, chunk_id);
+CREATE INDEX IF NOT EXISTS idx_history_book_chunk ON processing_history(book_id, chunk_id);
+CREATE INDEX IF NOT EXISTS idx_aliases_char ON character_aliases(character_id);
+"""
+
+# v3：场景↔角色关联（Scene.characters，参考文档 §12）。
+# name 冗余保存 LLM 给出的原始称呼：该称呼可能尚未解析成 character_id
+# （unresolved），但「谁在这个场景里」本身就是解析后续称呼的重要线索。
+_SCENE_CHARACTERS_TABLE = """
+CREATE TABLE IF NOT EXISTS scene_characters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+    character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
+    name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'llm'
+);
+CREATE INDEX IF NOT EXISTS idx_scene_characters_scene
+    ON scene_characters(scene_id);
+"""
+
+# 新列：books / characters / voice_map（V1 表）
+_COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
+    (
+        "books",
+        "current_analysis_version_id",
+        "ALTER TABLE books ADD COLUMN current_analysis_version_id TEXT DEFAULT NULL",
+    ),
+    (
+        "characters",
+        "canonical_name",
+        "ALTER TABLE characters ADD COLUMN canonical_name TEXT DEFAULT ''",
+    ),
+    (
+        "characters",
+        "first_seen",
+        "ALTER TABLE characters ADD COLUMN first_seen TEXT DEFAULT ''",
+    ),
+    (
+        "characters",
+        "last_seen",
+        "ALTER TABLE characters ADD COLUMN last_seen TEXT DEFAULT ''",
+    ),
+    (
+        "characters",
+        "appearance_count",
+        "ALTER TABLE characters ADD COLUMN appearance_count INTEGER DEFAULT 0",
+    ),
+    (
+        "characters",
+        "status",
+        "ALTER TABLE characters ADD COLUMN status TEXT DEFAULT 'active'",
+    ),
+    (
+        "characters",
+        "pinned",
+        "ALTER TABLE characters ADD COLUMN pinned INTEGER DEFAULT 0",
+    ),
+    (
+        "voice_map",
+        "character_id",
+        "ALTER TABLE voice_map ADD COLUMN character_id INTEGER DEFAULT NULL",
+    ),
+]
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str):
+    if column not in _column_names(conn, table):
+        conn.execute(ddl)
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """幂等执行全部 V2 迁移，返回当前 schema 版本。
+
+    前提：V1 表（books/characters/voice_map/settings）已由
+    CharacterStore.init_db() 创建。可重复调用，无副作用。
+    """
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
+        conn.executescript(_V2_TABLES)
+        for table, column, ddl in _COLUMN_ADDITIONS:
+            _ensure_column(conn, table, column, ddl)
+        conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+    if version < 2:
+        # 人工指定角色：segments.speaker_source 标记归属来源（manual/''）
+        _ensure_column(
+            conn,
+            "segments",
+            "speaker_source",
+            "ALTER TABLE segments ADD COLUMN speaker_source TEXT NOT NULL DEFAULT ''",
+        )
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+    if version < 3:
+        # 场景↔角色关联（§12 Scene.characters）：resolution 的
+        # ResolutionContext.scene_characters 需要「当前场景在场人物」才能
+        # 把「师兄 / 少年」这类称呼解析到正确的 Character ID。
+        conn.executescript(_SCENE_CHARACTERS_TABLE)
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+    return conn.execute("PRAGMA user_version").fetchone()[0]

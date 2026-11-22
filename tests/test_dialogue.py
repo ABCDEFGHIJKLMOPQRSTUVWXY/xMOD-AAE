@@ -89,6 +89,50 @@ def test_colon_followed_by_text():
     assert len(dialogue_segs) >= 1, f"Expected at least 1 dialogue span, got {len(dialogue_segs)}"
 
 
+def test_nested_quote_keeps_outer_span():
+    """Nested quotes (inner quote inside outer quote) must not truncate the outer span.
+
+    Regression: inner quote `金牌陪练` used to cut the outer quote at its closing
+    mark, dropping everything after it from the dialogue.
+    """
+    para = (
+        '妖刀彭海道：“老教官，这家伙真不愧是‘金牌陪练’，不但扛过了'
+        '我用3%实力，三分钟疾风骤雨的攻击，而且在最后一瞬间居然还有余力'
+        '反击，实在出人意料！我原本以为自己已经能把力量完美压制在3%，'
+        '没想到在这家伙的突袭下，还是功亏一篑，不由自主地多轰出了1%！”'
+    )
+    result = extract_spans(para)
+    dialogue_segs = [seg for seg in result if seg.is_dialogue]
+    assert len(dialogue_segs) == 1, (
+        f"Expected 1 dialogue segment, got {len(dialogue_segs)}: "
+        f"{[(seg.text, seg.start, seg.end) for seg in result]}"
+    )
+    assert dialogue_segs[0].text.startswith("老教官")
+    assert dialogue_segs[0].text.endswith("1%！")
+    assert "金牌陪练" in dialogue_segs[0].text
+    # 完整覆盖：引号全部内容都是一段对白
+    expected = (
+        "老教官，这家伙真不愧是‘金牌陪练’，不但扛过了我用3%实力，"
+        "三分钟疾风骤雨的攻击，而且在最后一瞬间居然还有余力反击，实在出人意料！"
+        "我原本以为自己已经能把力量完美压制在3%，没想到在这家伙的突袭下，"
+        "还是功亏一篑，不由自主地多轰出了1%！"
+    )
+    assert dialogue_segs[0].text == expected
+
+
+def test_nested_quote_without_colon():
+    """Nested quotes without a speaker-colon prefix also keep the full outer span."""
+    para = '老者点头：“年轻人，这事‘不该问’的别问，回头自然明白。”'
+    result = extract_spans(para)
+    dialogue_segs = [seg for seg in result if seg.is_dialogue]
+    assert len(dialogue_segs) == 1, (
+        f"Expected 1 dialogue segment, got {len(dialogue_segs)}: "
+        f"{[(seg.text, seg.start, seg.end) for seg in result]}"
+    )
+    assert dialogue_segs[0].text.startswith("年轻人")
+    assert dialogue_segs[0].text.endswith("回头自然明白。")
+
+
 if __name__ == "__main__":
     all_tests = [
         test_simple_quote,

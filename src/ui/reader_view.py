@@ -1,15 +1,17 @@
-from PyQt6.QtWidgets import QPlainTextEdit, QTextEdit
-from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtWidgets import QPlainTextEdit, QTextEdit, QToolTip
+from PyQt6.QtCore import pyqtSignal, Qt, QPoint
 from PyQt6.QtGui import QTextCursor, QTextCharFormat, QColor, QFont
 from tts_engine.segment_builder import ChunkInfo
 
 
 class ReaderView(QPlainTextEdit):
     chunk_clicked = pyqtSignal(int)
+    reanalyze_requested = pyqtSignal(int)
+    speaker_assign_requested = pyqtSignal(int)
 
     # ── 分段高亮配色 ──────────────────────────────────────────────
-    DIALOGUE_BG = QColor(173, 216, 230, 45)   # 浅蓝：对话
-    NARRATION_BG = QColor(245, 245, 245, 30)  # 浅灰：旁白
+    DIALOGUE_BG = QColor(173, 216, 230, 100)   # 浅蓝：对话
+    NARRATION_BG = QColor(245, 245, 245, 75)  # 浅灰：旁白
     PLAY_BG = QColor(255, 255, 0, 100)        # 黄底：当前播放
 
     def __init__(self, parent=None):
@@ -29,7 +31,10 @@ class ReaderView(QPlainTextEdit):
         self._chunks: list[ChunkInfo] = []
         self._current_chunk_index: int = -1
         self._segment_selections: list[QTextEdit.ExtraSelection] = []
+        self._segment_info: list[tuple[int, int, bool, str]] = []
         self._show_segments: bool = True
+        self._last_tooltip_pos = QPoint()
+        self.setMouseTracking(True)
 
     # ── 文本加载 ──────────────────────────────────────────────────
 
@@ -38,6 +43,7 @@ class ReaderView(QPlainTextEdit):
         self._chunks = []
         self._current_chunk_index = -1
         self._segment_selections = []
+        self._segment_info = []
         self.setPlainText(text)
 
     def set_chunks(self, chunks: list[ChunkInfo]) -> None:
@@ -45,15 +51,19 @@ class ReaderView(QPlainTextEdit):
 
     # ── 结构化分段叠加 ───────────────────────────────────────────
 
-    def set_segments(self, segments: list[tuple[int, int, bool]]) -> None:
+    def set_segments(
+        self, segments: list[tuple[int, int, bool] | tuple[int, int, bool, str]]
+    ) -> None:
         """接受全局偏移量的分段列表，构建背景色 ExtraSelections。
 
         Args:
             segments: [(char_start, char_end, is_dialogue), ...]
+                      或带第 4 项角色名的四元组（悬停/右键展示用）；
                       偏移量基于文本内容一致计算。
         """
         doc = self.document()
         self._segment_selections = []
+        self._segment_info = []
         if not segments:
             return
 
@@ -65,7 +75,9 @@ class ReaderView(QPlainTextEdit):
 
         plain_len = len(self.toPlainText())
 
-        for start, end, is_dialogue in segments:
+        for item in segments:
+            start, end, is_dialogue = item[0], item[1], item[2]
+            speaker = item[3] if len(item) > 3 else ""
             if start < 0 or end > plain_len or end <= start:
                 continue
             cursor = QTextCursor(doc)
@@ -75,6 +87,7 @@ class ReaderView(QPlainTextEdit):
             sel.format = dialogue_fmt if is_dialogue else narration_fmt
             sel.cursor = cursor
             self._segment_selections.append(sel)
+            self._segment_info.append((start, end, is_dialogue, speaker))
 
         if self._show_segments:
             self.setExtraSelections(self._segment_selections)
@@ -125,6 +138,47 @@ class ReaderView(QPlainTextEdit):
                 self.chunk_clicked.emit(chunk_idx)
 
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        pos = self.cursorForPosition(event.pos()).position()
+        speaker = self._speaker_at(pos)
+        if speaker is not None:
+            text = f"角色：{speaker}" if speaker else "角色：未知"
+            gpos = event.globalPosition().toPoint()
+            if gpos != self._last_tooltip_pos:
+                QToolTip.showText(gpos, text, self)
+                self._last_tooltip_pos = gpos
+        else:
+            if QToolTip.isVisible():
+                QToolTip.hideText()
+            self._last_tooltip_pos = QPoint()
+        super().mouseMoveEvent(event)
+
+    def contextMenuEvent(self, event):
+        menu = self.createStandardContextMenu()
+        menu.addSeparator()
+        cursor = self.cursorForPosition(event.pos())
+        pos = cursor.position()
+        speaker = self._speaker_at(pos)
+        if speaker is not None:
+            label = f"角色：{speaker}" if speaker else "角色：未知"
+            info_action = menu.addAction(label)
+            info_action.setEnabled(False)
+            assign_action = menu.addAction("指定角色...")
+            assign_action.triggered.connect(
+                lambda: self.speaker_assign_requested.emit(pos)
+            )
+            menu.addSeparator()
+        action = menu.addAction("重新分析此处")
+        action.triggered.connect(lambda: self.reanalyze_requested.emit(pos))
+        menu.exec(event.globalPos())
+
+    def _speaker_at(self, char_pos: int) -> str | None:
+        """返回字符位置所在对白段的角色名；旁白或未分段返回 None。"""
+        for start, end, is_dialogue, speaker in self._segment_info:
+            if is_dialogue and start <= char_pos < end:
+                return speaker or ""
+        return None
 
     def _find_chunk_at_pos(self, char_pos: int) -> int:
         if not self._chunks:

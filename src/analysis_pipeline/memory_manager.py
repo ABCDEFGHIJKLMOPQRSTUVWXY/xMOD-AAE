@@ -1,0 +1,210 @@
+# -*- coding: utf-8 -*-
+"""Memory Compression / Retrieval（参考文档 §17）。
+
+分层：
+- Active Memory（§17.1）：S级/Pin 角色 + 当前 Scene 人物 + 最近出现角色
+  + 当前相关关系 + 最近摘要 + 必要事实 → 注入 ContextWindow
+- Cold Knowledge（§17.2）：长期未出现角色/历史事件保留在 SQLite，
+  不删除；实体检测命中时 retrieval → wake → context 注入
+
+检索流程（§17.2）：实体检测（候选实体 + 已知角色名扫描）
+→ retrieval（查 characters / memory_items）→ wake（刷新 last_seen/status）
+→ 注入 retrieved_memory。
+
+约束：active_character_limit（默认 20）与 budget_tokens（context_builder
+裁剪）共同限制注入量；行数上限 max_lines 防止单条超长。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from analysis_pipeline.models import ActiveCharacter, AnalysisChunk
+from analysis_pipeline.resolution import extract_candidates
+from storage.repository import AnalysisRepository
+
+_DEFAULT_MAX_LINES = 12
+
+
+@dataclass
+class MemorySnapshot:
+    active_characters: list[ActiveCharacter] = field(default_factory=list)
+    retrieved_memory: list[str] = field(default_factory=list)
+
+    def active_ids(self) -> list[int]:
+        return [c.character_id for c in self.active_characters]
+
+
+class MemoryManager:
+    def __init__(
+        self,
+        repo: AnalysisRepository,
+        book_id: str,
+        active_character_limit: int = 20,
+        wake_window: int = 5,
+    ):
+        self.repo = repo
+        self.book_id = book_id
+        self.active_character_limit = active_character_limit
+        self.wake_window = wake_window
+
+    # ── 检索与注入 ─────────────────────────────────────────────────
+    def retrieve(
+        self,
+        chunk: AnalysisChunk,
+        state,
+        active_characters: list[ActiveCharacter],
+        max_lines: int = _DEFAULT_MAX_LINES,
+    ) -> MemorySnapshot:
+        """组装 Active Memory（含 Cold → Wake）。"""
+        active = list(active_characters)
+        seen_ids = {c.character_id for c in active}
+
+        # S级/Pin 角色常驻
+        for row in self.repo._rows(
+            "SELECT * FROM characters WHERE book_id = ? AND pinned = 1",
+            (self.book_id,),
+        ):
+            if row["id"] not in seen_ids:
+                active.append(
+                    ActiveCharacter(
+                        character_id=row["id"],
+                        name=row.get("canonical_name") or row["name"],
+                        role_type=row.get("role_type", "未知"),
+                        status=row.get("status", "active"),
+                    )
+                )
+                seen_ids.add(row["id"])
+
+        lines: list[str] = []
+
+        # 实体检测 → cold 角色唤醒
+        entities = self._detect_entities(chunk, seen_ids)
+        for char in entities:
+            lines.append(self._wake_line(char, chunk.sequence))
+            if char["id"] not in seen_ids and len(active) < self.active_character_limit:
+                active.append(
+                    ActiveCharacter(
+                        character_id=char["id"],
+                        name=char.get("canonical_name") or char["name"],
+                        role_type=char.get("role_type", "未知"),
+                        status="active",
+                    )
+                )
+                seen_ids.add(char["id"])
+
+        # 最近摘要与必要事实（去重 state.important_facts）
+        known_facts = set(state.important_facts or [])
+        for row in self.repo.get_memory_items(self.book_id, status="active", limit=50):
+            if row["content"] in known_facts:
+                continue
+            if row["item_type"] == "fact":
+                lines.append(f"事实：{row['content']}")
+            elif row["item_type"] == "event":
+                lines.append(f"事件：{row['content']}")
+            known_facts.add(row["content"])
+
+        # 当前相关关系（涉及活跃角色）
+        if active:
+            active_ids = {c.character_id for c in active}
+            for rel in self.repo.get_relationships(self.book_id):
+                if (
+                    rel["character_a"] in active_ids
+                    or rel["character_b"] in active_ids
+                ):
+                    lines.append(
+                        f"关系：{self._char_name(rel['character_a'])} — "
+                        f"{self._char_name(rel['character_b'])}："
+                        f"{rel['relationship_type'] or '?'}"
+                        f"{('（' + rel['status'] + '）') if rel['status'] else ''}"
+                    )
+
+        return MemorySnapshot(
+            active_characters=active[: self.active_character_limit],
+            retrieved_memory=lines[:max_lines],
+        )
+
+    # ── 状态维护 ───────────────────────────────────────────────────
+    def after_chunk(self, chunk_sequence: int, active_ids: list[int]):
+        """chunk 结束后维护角色状态：
+        出现过的角色刷新 last_seen/appearance_count；
+        长期未出现（非 Pin）→ cold（不删除，保留在 Knowledge Base）。"""
+        for cid in active_ids:
+            row = self.repo.get_character(cid)
+            if row is None:
+                continue
+            self.repo.update_character(
+                cid,
+                last_seen=str(chunk_sequence),
+                appearance_count=int(row.get("appearance_count", 0) or 0) + 1,
+            )
+        window = max(1, self.wake_window)
+        rows = self.repo._rows(
+            """SELECT * FROM characters
+               WHERE book_id = ? AND pinned = 0
+                 AND (status = 'active' OR status = 'cold')
+                 AND (last_seen = '' OR CAST(last_seen AS INTEGER) < ? - ?)""",
+            (self.book_id, chunk_sequence, window),
+        )
+        active_set = set(active_ids)
+        for row in rows:
+            if row["id"] in active_set:
+                continue
+            if row["status"] != "cold":
+                self.repo.update_character(row["id"], status="cold")
+
+    # ── 内部工具 ───────────────────────────────────────────────────
+    def _detect_entities(
+        self, chunk: AnalysisChunk, seen_ids: set[int]
+    ) -> list[dict]:
+        """实体检测：候选实体 + 已知角色名/别名扫描（cold 优先唤醒）。"""
+        names = {c["name"] for c in extract_candidates(chunk.text)}
+        found: list[dict] = []
+        rows = self.repo._rows(
+            """SELECT * FROM characters WHERE book_id = ?
+               ORDER BY CAST(COALESCE(NULLIF(last_seen, ''), '0') AS INTEGER) ASC""",
+            (self.book_id,),
+        )
+        # 别名一次建索引（原实现对每个角色遍历全部别名 → N+1 查询）
+        aliases_by_char: dict[int, list[str]] = {}
+        for alias_row in self.repo.list_aliases(self.book_id):
+            aliases_by_char.setdefault(alias_row["character_id"], []).append(
+                alias_row["alias"]
+            )
+        for row in rows:
+            if row["id"] in seen_ids:
+                continue
+            hit = (
+                row["name"] in chunk.text
+                or (row.get("canonical_name") and row["canonical_name"] in chunk.text)
+            )
+            if not hit:
+                hit = any(
+                    alias in chunk.text
+                    for alias in aliases_by_char.get(row["id"], ())
+                )
+            if not hit and row["name"] in names:
+                hit = True
+            if hit:
+                found.append(row)
+        return found
+
+    def _wake_line(self, char: dict, chunk_sequence: int) -> str:
+        last_seen = char.get("last_seen", "") or "?"
+        summary = char.get("summary", "") or "（无画像）"
+        name = char.get("canonical_name") or char["name"]
+        line = f"角色「{name}」（{char.get('role_type', '未知')}）：{summary}"
+        if last_seen != "?":
+            line += f"（上次出现于第 {last_seen} 块）"
+        # wake：刷新出现信息
+        self.repo.update_character(
+            char["id"],
+            status="active",
+            last_seen=str(chunk_sequence),
+        )
+        return line
+
+    def _char_name(self, character_id: int) -> str:
+        row = self.repo.get_character(character_id)
+        if row is None:
+            return f"#{character_id}"
+        return row.get("canonical_name") or row["name"]

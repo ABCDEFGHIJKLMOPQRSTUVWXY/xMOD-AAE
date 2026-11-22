@@ -1,10 +1,10 @@
 from PyQt6.QtCore import QThread, pyqtSignal
 import os
-import time
 
 
 class ChunkQueue(QThread):
     chunk_ready = pyqtSignal(int)
+    chunk_failed = pyqtSignal(int)
     finished = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -34,51 +34,24 @@ class ChunkQueue(QThread):
         self._cancelled = True
 
     def run(self):
-        end = min(self._start_index + 1 + self._preload_count, len(self._chunks))
-        for i in range(self._start_index, end):
-            if self._cancelled:
-                break
+        # 复用共享合成核心（tts_engine.preloader.synthesize_range），避免
+        # Web 无头预载与桌面 Qt 双份语义漂移；行为与历史实现逐行等价。
+        from tts_engine.preloader import synthesize_range
 
-            chunk = self._chunks[i]
-            if chunk.ready_event.is_set():
-                self.chunk_ready.emit(i)
-                continue
-
-            driver = self._resolve_driver(chunk)
-            if driver is None:
-                chunk.ready_event.set()
-                self.chunk_ready.emit(i)
-                continue
-
-            path = self._cache_manager.get_or_synthesize(
-                chunk.text, chunk.voice_id, self._speed,
-                driver.synthesize,
-                driver_id=driver.id,
-                voice_params=chunk.voice_params,
-            )
-
-            if path and not self._cancelled:
-                chunk.mp3_path = path
-                try:
-                    chunk.duration_ms = self._read_duration(path) * 1000
-                except Exception:
-                    chunk.duration_ms = 0.0
-                chunk.ready_event.set()
-                self.chunk_ready.emit(i)
-
-            if not self._cancelled:
-                time.sleep(0.15)
-
-    def _resolve_driver(self, chunk):
-        """Pick the driver for a chunk: the one stored on the chunk (from the
-        book's voice_map) falls back to the current/default driver."""
-        if self._driver_manager is None:
-            return None
-        driver_id = getattr(chunk, "driver_id", "") or self._default_driver_id
-        driver = self._driver_manager.get_driver(driver_id)
-        if driver is None:
-            driver = self._driver_manager.get_current_driver()
-        return driver
+        synthesize_range(
+            self._chunks,
+            self._start_index,
+            self._cache_manager,
+            self._driver_manager,
+            self._default_driver_id,
+            speed=self._speed,
+            preload_count=self._preload_count,
+            on_ready=self.chunk_ready.emit,
+            on_failed=self.chunk_failed.emit,
+            is_cancelled=lambda: self._cancelled,
+            inter_chunk_sleep=0.15,
+            read_duration=self._read_duration,
+        )
 
     @staticmethod
     def _read_duration(path: str) -> float:

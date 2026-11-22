@@ -3,6 +3,7 @@ import sys
 import uuid
 import shutil
 import json
+import threading
 from typing import Optional
 
 from PyQt6.QtWidgets import (
@@ -23,6 +24,7 @@ from ui.character_panel import CharacterPanel
 from ui.control_bar import ControlBar
 from ui.settings_dialog import SettingsDialog
 from ui.chapter_list import ChapterListWidget
+from ui.speaker_assign_dialog import SpeakerAssignDialog
 
 
 class CharacterAnalysisWorker(QThread):
@@ -32,29 +34,54 @@ class CharacterAnalysisWorker(QThread):
 
     def __init__(
         self,
-        analyzer,
-        paragraph_batches: list,
+        service,
+        book_id: str,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self._analyzer = analyzer
-        self._paragraph_batches = paragraph_batches
+        self._service = service
+        self._book_id = book_id
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
 
     def run(self) -> None:
         try:
-            segments_with_speakers = self._analyzer.identify_speakers(
-                self._paragraph_batches,
-                progress_callback=lambda cur, total, msg: self.progress.emit(cur, total, msg),
+            profiles, segments = self._service.analyze_book(
+                self._book_id,
+                progress_cb=lambda cur, total, msg: self.progress.emit(cur, total, msg),
+                cancel_event=self._cancel_event,
             )
-            from character_engine.aggregator import collect
-            from character_engine.speaker_normalizer import normalize_speakers
-            normalize_speakers(segments_with_speakers)
-            speaker_infos = collect(segments_with_speakers)
-            profiles = self._analyzer.analyze_characters(
-                speaker_infos,
-                progress_callback=lambda cur, total, msg: self.progress.emit(cur, total, msg),
+            self.finished.emit(profiles, segments)
+        except Exception as e:
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            self.error.emit(str(e))
+
+
+class ReanalysisWorker(QThread):
+    finished = pyqtSignal(list)
+    error = pyqtSignal(str)
+
+    def __init__(
+        self,
+        service,
+        book_id: str,
+        segment_ids: list[str],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._service = service
+        self._book_id = book_id
+        self._segment_ids = segment_ids
+
+    def run(self) -> None:
+        try:
+            chunk_ids = self._service.reanalyze_range(
+                self._book_id, segment_ids=self._segment_ids
             )
-            self.finished.emit(profiles, segments_with_speakers)
+            self.finished.emit(chunk_ids)
         except Exception as e:
             import traceback
             traceback.print_exc(file=sys.stderr)
@@ -89,7 +116,6 @@ class MainWindow(QMainWindow):
         self._current_chapter_index: int = 0
         self._chapter_texts: list[str] = []
         self._dialogue_segments_cache: dict[int, list] = {}
-        self._original_paragraphs_cache: dict[int, list[str]] = {}
         self._voice_map: dict[str, str] = {"_narrator_": get_default_narrator_voice()}
         self._voice_meta: dict[str, dict] = {
             "_narrator_": {"driver": self._current_driver.id, "voice_params": None}
@@ -165,12 +191,17 @@ class MainWindow(QMainWindow):
         self._chapter_list.chapter_double_clicked.connect(self._on_chapter_double_clicked)
 
         self._character_panel.voice_changed.connect(self._on_character_voice_changed)
+        self._reader_view.reanalyze_requested.connect(self._on_reanalyze_requested)
+        self._reader_view.speaker_assign_requested.connect(
+            self._on_speaker_assign_requested
+        )
 
         self._controller.chunk_changed.connect(self._reader_view.highlight_chunk)
         self._controller.state_changed.connect(self._control_bar.set_state)
         self._controller.chapter_changed.connect(self._on_controller_chapter_changed)
         self._controller.progress_updated.connect(self._control_bar.set_progress)
         self._controller.playback_finished.connect(self._on_playback_finished)
+        self._controller.playback_error.connect(self._on_playback_error)
 
         self._control_bar.play_clicked.connect(self._on_play)
         self._control_bar.pause_clicked.connect(self._on_pause)
@@ -243,20 +274,16 @@ class MainWindow(QMainWindow):
 
         self._chapter_texts = []
         self._dialogue_segments_cache = {}
-        self._original_paragraphs_cache = {}
 
         for ch_idx, (title, content) in enumerate(self._chapters):
             self._chapter_texts.append(content)
             raw_paragraphs = _PARA_SPLIT_RE.split(content)
-            original_paras = []
             para_dialogue_segments = []
             for raw_p in raw_paragraphs:
                 stripped = raw_p.strip()
                 if len(stripped) >= 5:
-                    original_paras.append(raw_p)
                     segs = extract_spans(stripped)
                     para_dialogue_segments.append(segs)
-            self._original_paragraphs_cache[ch_idx] = original_paras
             self._dialogue_segments_cache[ch_idx] = para_dialogue_segments
 
         db_voice_map = self._store.get_voice_map(book_id)
@@ -299,6 +326,7 @@ class MainWindow(QMainWindow):
         # ── 从结构化分段重建展示文本 + 全局偏移量 ──────────────
         para_segments = self._dialogue_segments_cache.get(chapter_index, [])
         display_text, global_segments = self._build_display_from_segments(para_segments)
+        global_segments = self._enrich_segment_speakers(global_segments, para_segments)
 
         self._reader_view.set_text(display_text)
         self._reader_view.set_segments(global_segments)
@@ -329,6 +357,69 @@ class MainWindow(QMainWindow):
 
         display_text = "\n".join(display_parts) if display_parts else ""
         return display_text, global_segments
+
+    def _enrich_segment_speakers(
+        self,
+        global_segments: list[tuple[int, int, bool]],
+        para_segments: list,
+    ) -> list:
+        """把 V2 分析落库的角色归属合并进分段列表（第 4 项为角色名）。
+
+        未跑过角色分析或查询失败时原样返回 3 元组（ReaderView 不显示角色）。
+        按 (para_index, span_index) 与内存 cache 结构对齐，不依赖偏移量。
+        """
+        speaker_by_pos = self._load_speaker_map(
+            self._current_book_id, self._current_chapter_index
+        )
+        if not speaker_by_pos:
+            return global_segments
+
+        out: list = []
+        gi = 0
+        for pi, segs in enumerate(para_segments):
+            for si, _seg in enumerate(segs):
+                if gi >= len(global_segments):
+                    break
+                start, end, is_dial = global_segments[gi]
+                speaker = speaker_by_pos.get((pi, si), "") if is_dial else ""
+                out.append((start, end, is_dial, speaker))
+                gi += 1
+        while gi < len(global_segments):
+            out.append(global_segments[gi])
+            gi += 1
+        return out
+
+    def _load_speaker_map(self, book_id: str, chapter_index: int) -> dict:
+        """当前章 dialogue 分段 → 角色名：(para_index, span_index) → name。
+
+        读取 V2 分析管线落库的 segments.speaker_id 并 join characters 显示名；
+        未分析/无归属时返回空 dict。
+        """
+        try:
+            from storage.repository import AnalysisRepository
+
+            repo = AnalysisRepository(self._store.db_path)
+            ch_row = repo.get_chapter_by_index(book_id, chapter_index)
+            if not ch_row:
+                return {}
+            rows = repo.get_segments_by_chapter(ch_row["id"])
+            names: dict[int, str] = {}
+            out: dict = {}
+            for r in rows:
+                if r.get("type") != "dialogue" or r.get("speaker_id") is None:
+                    continue
+                cid = r["speaker_id"]
+                if cid not in names:
+                    char = repo.get_character(cid)
+                    names[cid] = (
+                        (char.get("canonical_name") or char.get("name") or "")
+                        if char
+                        else ""
+                    )
+                out[(r["para_index"], r["span_index"])] = names[cid]
+            return out
+        except Exception:
+            return {}
 
     def _get_narrator_default(self) -> tuple[str, str, dict | None]:
         """Resolve the default narrator voice from settings + current driver.
@@ -393,24 +484,25 @@ class MainWindow(QMainWindow):
         title = self._chapters[self._current_chapter_index][0]
         self._status_label.setText(f"播放完成 - {title}")
 
+    def _on_playback_error(self, message: str) -> None:
+        print(f"[Playback] {message}", file=sys.stderr)
+        self._status_label.setText(message)
+
     def _analyze_characters(self) -> None:
         if not self._current_book_id:
             self._status_label.setText("请先打开一本书")
             return
 
         settings = self._store.get_all_settings()
-        from character_engine.llm_analyzer import LLMAnalyzer
-        analyzer = LLMAnalyzer(settings)
+        from storage.repository import AnalysisRepository
+        from services.analysis_service import AnalysisService
 
-        batches = self._build_speaker_id_batches()
-
-        if not batches:
-            self._status_label.setText("未检测到对话内容")
-            return
+        repo = AnalysisRepository(self._store.db_path)
+        service = AnalysisService.build(self._store, repo, settings)
 
         self._status_label.setText("正在探测 LLM 服务...")
         self._analysis_worker = CharacterAnalysisWorker(
-            analyzer, batches
+            service, self._current_book_id
         )
         self._analysis_worker.progress.connect(self._on_analysis_progress)
         self._analysis_worker.finished.connect(self._on_analysis_finished)
@@ -442,7 +534,10 @@ class MainWindow(QMainWindow):
                 "driver": driver, "voice_id": voice_id, "voice_params": voice_params,
             }
 
-        self._store.save_characters(self._current_book_id, profiles)
+        # V2：角色行已由分析流水线建好，这里只 upsert 画像并写音色，
+        # 不删除重建（保留 character_id 及其关联）。
+        for profile in profiles:
+            self._store.upsert_character_profile(self._current_book_id, profile)
         for name, meta in voice_meta.items():
             self._store.update_character_voice(
                 self._current_book_id, name, meta["voice_id"],
@@ -478,6 +573,186 @@ class MainWindow(QMainWindow):
         self._character_panel.set_characters(characters)
 
         self._status_label.setText(f"角色分析完成：{len(profiles)} 个角色")
+        if self._chapters:
+            self._load_chapter(self._current_chapter_index)
+
+    def _on_reanalyze_requested(self, display_offset: int) -> None:
+        """阅读区右键「重新分析此处」：定位段落 → 局部重分析 → 刷新。"""
+        if not self._current_book_id:
+            return
+        para_index = self._display_para_index(display_offset)
+        if para_index < 0:
+            return
+        ch_idx = self._current_chapter_index
+        segs = self._dialogue_segments_cache.get(ch_idx, [])
+        if para_index >= len(segs):
+            return
+        segment_ids = [
+            f"ch{ch_idx}:p{para_index}:s{span}"
+            for span, seg in enumerate(
+                [s for s in segs[para_index] if s.is_dialogue]
+            )
+        ]
+        if not segment_ids:
+            self._status_label.setText("该段落没有对白")
+            return
+
+        settings = self._store.get_all_settings()
+        from storage.repository import AnalysisRepository
+        from services.analysis_service import AnalysisService
+
+        repo = AnalysisRepository(self._store.db_path)
+        service = AnalysisService.build(self._store, repo, settings)
+
+        self._status_label.setText("正在重新分析此处...")
+        self._reanalysis_worker = ReanalysisWorker(
+            service, self._current_book_id, segment_ids
+        )
+        self._reanalysis_worker.finished.connect(self._on_reanalysis_finished)
+        self._reanalysis_worker.error.connect(self._on_analysis_error)
+        self._reanalysis_worker.start()
+
+    def _display_para_index(self, display_offset: int) -> int:
+        """显示文本偏移 → 当前章节内段落序号（与 _build_display_from_segments 同游标）。
+
+        阅读区只显示当前章节文本，display_offset 相对当前章；因此只扫当前章
+        的段落，避免跨章节（前面章节文本更长）误命中。
+        """
+        para_segs = self._dialogue_segments_cache.get(
+            self._current_chapter_index, []
+        )
+        pos = 0
+        for para_idx, segs in enumerate(para_segs):
+            para_len = sum(len(s.text) for s in segs)
+            if pos <= display_offset < pos + para_len:
+                return para_idx
+            pos += para_len + 1
+        return -1
+
+    def _display_para_span(self, display_offset: int) -> tuple[int, int] | None:
+        """显示文本偏移 → (para_index, 段内对白序号)。
+
+        对白序号与 V2 数据库 segments.span_index 一致（dialogue-relative，
+        段内第 N 句对白从 0 起），用于 resolve_segment 定位人工指定目标。
+        """
+        para_segs = self._dialogue_segments_cache.get(
+            self._current_chapter_index, []
+        )
+        pos = 0
+        for para_idx, segs in enumerate(para_segs):
+            para_len = sum(len(s.text) for s in segs)
+            if pos <= display_offset < pos + para_len:
+                dial_counter = 0
+                for seg in segs:
+                    if seg.is_dialogue:
+                        if (
+                            pos + seg.start <= display_offset
+                            < pos + seg.end
+                        ):
+                            return (para_idx, dial_counter)
+                        dial_counter += 1
+                return None
+            pos += para_len + 1
+        return None
+
+    def _on_reanalysis_finished(self, chunk_ids: list) -> None:
+        if not chunk_ids:
+            self._status_label.setText("重新分析完成（无受影响 chunk）")
+            return
+        # 新角色补配音色并刷新面板
+        from character_engine.voice_mapper import assign_voice
+
+        current_driver = self._driver_manager.get_current_driver()
+        used_voices: set[str] = set()
+        try:
+            from storage.repository import AnalysisRepository
+            from services.analysis_service import AnalysisService
+
+            repo = AnalysisRepository(self._store.db_path)
+            service = AnalysisService.build(
+                self._store, repo, self._store.get_all_settings()
+            )
+            profiles = service.get_profiles(self._current_book_id)
+        except Exception:
+            profiles = []
+        for profile in profiles:
+            if profile.voice_id:
+                used_voices.add(profile.voice_id)
+                continue
+            _driver, voice_id, voice_params = assign_voice(
+                profile, current_driver.get_voices(), used_voices,
+                driver_id=current_driver.id,
+            )
+            profile.voice_id = voice_id
+            used_voices.add(voice_id)
+            self._store.upsert_character_profile(self._current_book_id, profile)
+            self._store.update_character_voice(
+                self._current_book_id, profile.name, voice_id,
+                current_driver.id, voice_params,
+            )
+            self._voice_map[profile.name] = voice_id
+
+        characters = self._store.get_characters(self._current_book_id)
+        self._character_panel.set_characters(characters)
+        if self._chapters:
+            self._load_chapter(self._current_chapter_index)
+        self._status_label.setText(f"重新分析完成：{len(chunk_ids)} 个 chunk")
+
+    def _on_speaker_assign_requested(self, display_offset: int) -> None:
+        """右键「指定角色...」：定位对白段 → 选角色 → 写库（source='manual'）。
+
+        人工指定立即生效（悬停/右键可见），并保留在 DB 中：
+        - 后续重新解析（sync_book_structure）会保留该归属；
+        - 后续重分析会注入提示词让 LLM 保持该归属且不覆盖。
+        """
+        if not self._current_book_id:
+            return
+        loc = self._display_para_span(display_offset)
+        if loc is None:
+            self._status_label.setText("请先在对白上右键")
+            return
+        para_index, span_index = loc
+        segment_id = (
+            f"ch{self._current_chapter_index}:p{para_index}:s{span_index}"
+        )
+
+        from storage.repository import AnalysisRepository
+
+        repo = AnalysisRepository(self._store.db_path)
+        row = repo.resolve_segment(self._current_book_id, segment_id)
+        if row is None:
+            self._status_label.setText("找不到该对白分段")
+            return
+
+        characters = repo.list_characters(self._current_book_id)
+        dialog = SpeakerAssignDialog(characters, current_speaker_id=row.get("speaker_id"), parent=self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        choice = dialog.choice()
+        if choice is None:
+            return
+
+        mode, value = choice
+        if mode == "clear":
+            repo.update_segment_attribution(row["id"], None, source="manual")
+            self._status_label.setText("已清除该对白的角色")
+        elif mode == "character":
+            repo.update_segment_attribution(row["id"], int(value), source="manual")
+            self._status_label.setText("已指定角色（后续分析将保持此归属）")
+        elif mode == "new":
+            name = str(value).strip()
+            if not name:
+                return
+            cid = repo.get_or_create_character(
+                self._current_book_id, name, canonical_name=name
+            )
+            repo.update_segment_attribution(row["id"], cid, source="manual")
+            self._status_label.setText(f"已新建角色并指定：{name}")
+
+        characters = self._store.get_characters(self._current_book_id)
+        self._character_panel.set_characters(characters)
+        if self._chapters:
+            self._load_chapter(self._current_chapter_index)
 
     def _on_analysis_error(self, error: str) -> None:
         self._status_label.setText(f"角色分析失败：{error}")
@@ -489,44 +764,6 @@ class MainWindow(QMainWindow):
             "2. 已通过 'ollama pull qwen2.5:7b' 下载模型\n"
             "3. 或在 设置 → LLM 模型 中切换到云端 API"
         )
-
-    def _build_speaker_id_batches(
-        self, batch_size: int = 5, max_chars: int = 6000
-    ) -> list[list[tuple[str, list, int]]]:
-        """按段落数且累计字符数分批，避免单批过大导致云端超时。"""
-        batches: list[list[tuple[str, list, int]]] = []
-        current_batch: list[tuple[str, list, int]] = []
-        current_chars = 0
-
-        for ch_idx in range(len(self._chapters)):
-            para_segments = self._dialogue_segments_cache.get(ch_idx, [])
-            original_paras = self._original_paragraphs_cache.get(ch_idx, [])
-
-            for segs, original_para in zip(para_segments, original_paras):
-                dialogue_spans = [s for s in segs if s.is_dialogue]
-                if not dialogue_spans:
-                    continue
-                stripped_text = "".join(s.text for s in segs)
-                base_offset = original_para.find(stripped_text)
-                if base_offset < 0:
-                    base_offset = 0
-
-                para_chars = len(original_para)
-                if current_batch and (
-                    len(current_batch) >= batch_size
-                    or current_chars + para_chars > max_chars
-                ):
-                    batches.append(current_batch)
-                    current_batch = []
-                    current_chars = 0
-
-                current_batch.append((original_para, dialogue_spans, base_offset))
-                current_chars += para_chars
-
-        if current_batch:
-            batches.append(current_batch)
-
-        return batches
 
     def _on_character_voice_changed(
         self,
@@ -550,7 +787,23 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self._store, self._driver_manager, self)
         if dialog.exec() == dialog.DialogCode.Accepted:
             self._apply_driver_switch()
+            self._apply_cache_limit()
             self._status_label.setText("设置已保存")
+
+    def _apply_cache_limit(self) -> None:
+        """把设置里的缓存上限写回运行中的 CacheManager 并立即淘汰。
+
+        此前 ``cache_size_limit_mb`` 只存不用、``enforce_size_limit()`` 无调用点，
+        缓存实际无界增长——这里接上存与用之间的断链。
+        """
+        try:
+            limit = int(self._store.get_setting("cache_size_limit_mb", "") or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        if limit <= 0:
+            return
+        self._cache_manager.max_size_mb = limit
+        self._cache_manager.enforce_size_limit()
 
     def _apply_driver_switch(self) -> None:
         """Apply a possibly-changed TTS engine after settings are saved."""

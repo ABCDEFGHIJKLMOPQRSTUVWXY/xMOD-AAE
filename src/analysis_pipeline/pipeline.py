@@ -1,0 +1,509 @@
+# -*- coding: utf-8 -*-
+"""V2 分析流水线编排（参考文档 §7）。
+
+M4：chapter → scene → chunk → context → analyzer → resolution → 落库。
+M5-M8 逐步接入 validator / state_manager / memory_manager。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+
+from analysis_pipeline import scene_detector
+from analysis_pipeline.analyzer import Analyzer
+from analysis_pipeline.chunk_builder import ParagraphUnit, build_chunks
+from analysis_pipeline.models import (
+    AnalysisChunk,
+    AnalysisResult,
+    NewCharacter,
+    SceneInfo,
+    SpeakerAssignment,
+)
+from analysis_pipeline.resolution import (
+    CharacterResolver,
+    ResolutionContext,
+)
+from storage.repository import AnalysisRepository
+
+_UNKNOWN_NAMES = {"", "未知", "unknown", "none", "narrator", "旁白"}
+
+
+@dataclass
+class MarkedDialogue:
+    """注入标记的对话（程序生成 segment_id，供 LLM 引用）。"""
+
+    segment_id: str
+    text: str
+
+
+def build_marked_text(
+    chunk_text: str,
+    paragraphs: list[dict],
+) -> tuple[str, list[MarkedDialogue]]:
+    """在 chunk 正文中注入【对话N】标记，返回 (marked_text, 对白清单)。
+
+    Args:
+        paragraphs: chunk 内段落 [{"rel_start", "rel_end",
+            "segments": [{"rel_start", "rel_end", "text", "is_dialogue",
+                          "segment_id"}]}]，偏移相对 chunk 文本。
+    """
+    marked = ""
+    cursor = 0
+    dialogue_list: list[MarkedDialogue] = []
+    number = 1
+    for para in sorted(paragraphs, key=lambda p: p["rel_start"]):
+        if para["rel_start"] > cursor:
+            marked += chunk_text[cursor : para["rel_start"]]
+            cursor = para["rel_start"]
+        for seg in sorted(para["segments"], key=lambda s: s["rel_start"]):
+            if not seg["is_dialogue"]:
+                continue
+            if seg["rel_start"] > cursor:
+                marked += chunk_text[cursor : seg["rel_start"]]
+                cursor = seg["rel_start"]
+            marked += f"【对话{number}】{seg['text']}【/对话】"
+            dialogue_list.append(
+                MarkedDialogue(segment_id=seg["segment_id"], text=seg["text"])
+            )
+            cursor = seg["rel_end"]
+            number += 1
+    if cursor < len(chunk_text):
+        marked += chunk_text[cursor:]
+    return marked, dialogue_list
+
+
+class AnalysisPipeline:
+    """V2 分析流水线门面（UI 层经 analysis_service 调用）。"""
+
+    def __init__(
+        self,
+        repo: AnalysisRepository,
+        call_llm=None,
+        chunk_target_size: int = 5000,
+        chunk_min_size: int = 3000,
+        chunk_max_size: int = 6500,
+        overlap_size: int = 500,
+        scene_confidence_threshold: float = 0.6,
+        timeout_sec: float = 120.0,
+        create_threshold: float = 0.8,
+    ):
+        self.repo = repo
+        self.chunk_target_size = chunk_target_size
+        self.chunk_min_size = chunk_min_size
+        self.chunk_max_size = chunk_max_size
+        self.overlap_size = overlap_size
+        self.scene_confidence_threshold = scene_confidence_threshold
+        self.create_threshold = create_threshold
+        self.analyzer = Analyzer(
+            call_llm or (lambda *a, **k: None), timeout_sec=timeout_sec
+        )
+        # 最近一次 build_chunks 的规则场景边界（run_chunk 用来回填
+        # scenes.confidence，避免该字段恒为 0.0）。
+        self._scene_boundaries: list = []
+
+    # ── M2：构建 AnalysisChunk 列表 ────────────────────────────────
+    def build_chunks(self, book_id: str) -> list[AnalysisChunk]:
+        """串起 chapter → scene → chunk（书籍结构须先 sync 落库）。
+
+        chunk.chapter_id 校正为 chapters 表真实行 id（供外键引用）。
+        """
+        segments = self.repo.get_segments(book_id)
+        paragraphs = _segments_to_paragraphs(segments)
+        boundaries = scene_detector.detect(paragraphs)
+        self._scene_boundaries = boundaries
+        chunks = build_chunks(
+            paragraphs,
+            boundaries,
+            book_id=book_id,
+            target=self.chunk_target_size,
+            min_size=self.chunk_min_size,
+            max_size=self.chunk_max_size,
+            scene_confidence_threshold=self.scene_confidence_threshold,
+        )
+        chapter_ids = {
+            c["chapter_index"]: c["id"] for c in self.repo.get_chapters(book_id)
+        }
+        for chunk in chunks:
+            chunk.chapter_id = chapter_ids.get(
+                chunk.chapter_index, chunk.chapter_id
+            )
+        return chunks
+
+    # ── M4：单个 Chunk 的端到端分析 ────────────────────────────────
+    def run_chunk(
+        self,
+        chunk: AnalysisChunk,
+        context,
+        version_id: int | None = None,
+    ) -> AnalysisResult:
+        """analyzer → resolution → 落库（segments/analysis_results/处理历史）。
+
+        处理历史记录 analyze / resolve 两个 stage；失败时抛异常，
+        由 analysis_service 统一记录 failed。
+        """
+        book_id = chunk.book_id
+        h_analyze = self.repo.start_stage(book_id, chunk.chunk_id, "analyze")
+        try:
+            paragraphs = self._chunk_paragraphs(book_id, chunk)
+            marked_text, dialogue_list = build_marked_text(
+                chunk.text, paragraphs
+            )
+            segment_list = [
+                {"segment_id": d.segment_id, "text": d.text}
+                for d in dialogue_list
+            ]
+            # 人工指定角色：注入提示词（LLM 必须保持），且后续不覆盖
+            manual = self._manual_attributions(book_id, chunk)
+            if manual:
+                context = replace(context, manual_attributions=manual)
+            raw = self.analyzer.analyze_chunk(
+                context, marked_text, segment_list
+            )
+            self.repo.finish_stage(h_analyze, "done")
+        except Exception as exc:
+            self.repo.finish_stage(h_analyze, "failed", str(exc))
+            raise
+
+        result = self._parse_result(chunk, raw, dialogue_list)
+        h_resolve = self.repo.start_stage(book_id, chunk.chunk_id, "resolve")
+        try:
+            resolver = CharacterResolver(
+                self.repo,
+                book_id,
+                create_threshold=self.create_threshold,
+            )
+            res_ctx = self._build_resolution_context(chunk, context)
+            scene_id_for_chunk: int | None = None
+            for scene in result.scenes:
+                scene.book_id = book_id
+                scene.chapter_id = chunk.chapter_id
+                scene.chapter_index = chunk.chapter_index
+                scene.scene_id = self.repo.save_scene(scene)
+                if scene.scene_id is not None:
+                    # §12 Scene.characters：LLM 给出的在场角色落库，
+                    # 并在本 chunk 归属完成后回填 character_id。
+                    self.repo.replace_scene_characters(
+                        scene.scene_id, list(scene.characters or [])
+                    )
+
+            for assignment in result.dialogues:
+                seg_row = self.repo.resolve_segment(book_id, assignment.segment_id)
+                if seg_row is None:
+                    continue
+                if (seg_row.get("speaker_source") or "") == "manual":
+                    # 人工指定归属：不覆盖（场景仍可更新）
+                    continue
+                cid, _canonical = resolver.resolve(
+                    assignment.speaker_name,
+                    result.new_characters,
+                    first_seen=str(chunk.sequence),
+                    confidence=assignment.confidence,
+                    context=res_ctx,
+                )
+                assignment.speaker_id = cid
+                # 场景按 chunk 起点查询即可（同一 chunk 内恒定），避免逐句查询
+                if scene_id_for_chunk is None:
+                    scene_row = self.repo.get_scene_by_offset(
+                        book_id, seg_row["global_start"]
+                    )
+                    if scene_row is not None:
+                        scene_id_for_chunk = scene_row["id"]
+                # cid 为 None 时也写：本 chunk 的分析结论是「无法归属」，
+                # 必须覆盖该段上一轮的旧值，否则会残留错误的说话人。
+                self.repo.update_segment_attribution(
+                    seg_row["id"], cid, scene_id_for_chunk
+                )
+            self.repo.finish_stage(h_resolve, "done")
+        except Exception as exc:
+            self.repo.finish_stage(h_resolve, "failed", str(exc))
+            raise
+
+        # 归属完成后回填场景在场角色的 character_id（新建角色此刻已入库）
+        for scene in result.scenes:
+            if scene.scene_id is not None:
+                self.repo.link_scene_characters(scene.scene_id, book_id)
+
+        # ── M6：Validation（结果已解析/归属，定级后落库）────────────
+        from analysis_pipeline.validator import Validator
+
+        h_validate = self.repo.start_stage(book_id, chunk.chunk_id, "validate")
+        validation = Validator(
+            self.repo, book_id, confidence_threshold=self.create_threshold
+        ).validate(
+            {d.segment_id for d in dialogue_list},
+            raw,
+            result,
+        )
+        if validation.ok:
+            self.repo.finish_stage(h_validate, "done")
+        else:
+            self.repo.finish_stage(
+                h_validate,
+                "failed" if validation.failed else "done",
+                error_message="; ".join(validation.issues[:20]),
+            )
+        self.repo.save_analysis_result(
+            book_id,
+            chunk.chunk_id,
+            result,
+            status=validation.status,
+            confidence=validation.confidence,
+            version_id=version_id,
+        )
+
+        # ── M7：Narrative State（更新 + 落库 + Knowledge Base）──────
+        from analysis_pipeline.state_manager import StateManager
+
+        state_manager = StateManager(self.repo, book_id)
+        state_manager.apply_result_to_kb(chunk, result)
+        new_state = state_manager.update(chunk, context, result)
+        state_manager.persist(chunk.chunk_id, new_state)
+
+        return result
+
+    def _build_resolution_context(
+        self, chunk: AnalysisChunk, context
+    ) -> ResolutionContext:
+        """组装解析上下文：最近说话人（跨 chunk）+ 活跃角色 + 当前场景在场角色。"""
+        recent = self._recent_speakers(chunk.book_id, chunk)
+        active_rows: list[dict] = []
+        for ac in getattr(context, "active_characters", []) or []:
+            row = self.repo.get_character(ac.character_id)
+            if row is not None:
+                active_rows.append(row)
+        state = getattr(context, "narrative_state", None)
+        if state is not None:
+            for cid in state.active_characters:
+                row = self.repo.get_character(cid)
+                if row is not None and row not in active_rows:
+                    active_rows.append(row)
+
+        # 当前场景在场角色（§12）：此前该实参恒为空列表，导致「师兄 / 少年」
+        # 这类称呼无法借「谁在场」缩小候选，只能退化成全局 alias 匹配。
+        scene_rows: list[dict] = []
+        scene_row = self.repo.get_scene_by_offset(
+            chunk.book_id, chunk.global_start
+        )
+        if scene_row is not None:
+            for entry in self.repo.get_scene_characters(scene_row["id"]):
+                if entry.get("character_id") is None:
+                    continue
+                row = self.repo.get_character(entry["character_id"])
+                if row is not None:
+                    scene_rows.append(row)
+
+        return ResolutionContext(
+            scene_characters=scene_rows,
+            recent_speakers=recent,
+            active_characters=active_rows,
+        )
+
+    def _recent_speakers(self, book_id: str, chunk: AnalysisChunk) -> list[str]:
+        """当前 chunk 之前已落库的说话人名（最近 5 个，旧 → 新）。
+
+        取全书中非当前 chunk 的最近 2 条结果：全量顺序分析时 id 按 chunk
+        顺序递增，即相邻前序 chunk；重分析时当前 chunk 的结果已被
+        _clear_chunk_results 清掉，同样取到前序（含旧版本）结果兜底。
+        人工指定（speaker_source='manual'）的说话人名恒作为已知参考。
+        """
+        rows = self.repo._rows(
+            """SELECT result_json FROM analysis_results
+               WHERE book_id = ? AND chunk_id != ?
+               ORDER BY id DESC LIMIT 2""",
+            (book_id, chunk.chunk_id),
+        )
+        speakers: list[str] = []
+        for row in reversed(rows):
+            try:
+                payload = json.loads(row["result_json"])
+            except json.JSONDecodeError:
+                continue
+            for item in payload.get("dialogues", []) or []:
+                name = str(item.get("speaker_name", "")).strip()
+                if name and name not in _UNKNOWN_NAMES and name not in speakers:
+                    speakers.append(name)
+        # 人工指定归属视为已知说话人（去重追加，恒保留）
+        for row in self.repo.get_segments(book_id):
+            if (row.get("speaker_source") == "manual"
+                    and row.get("speaker_id") is not None):
+                char = self.repo.get_character(row["speaker_id"])
+                name = (
+                    (char.get("canonical_name") or char.get("name"))
+                    if char
+                    else ""
+                )
+                if name and name not in _UNKNOWN_NAMES and name not in speakers:
+                    speakers.append(name)
+        return speakers[-5:]
+
+    def _manual_attributions(self, book_id: str, chunk: AnalysisChunk) -> list[str]:
+        """chunk 范围内人工指定的对白归属，格式 "segment_id → 角色名"。"""
+        rows = [
+            r
+            for r in self.repo.get_segments(book_id)
+            if (r.get("speaker_source") == "manual"
+                and r.get("speaker_id") is not None
+                and r["global_start"] >= chunk.global_start
+                and r["global_end"] <= chunk.global_end)
+        ]
+        out: list[str] = []
+        for r in rows:
+            char = self.repo.get_character(r["speaker_id"])
+            name = (
+                (char.get("canonical_name") or char.get("name"))
+                if char
+                else "?"
+            )
+            out.append(f"{_segment_id(r)} → {name}")
+        return out
+
+    def _chunk_paragraphs(self, book_id: str, chunk: AnalysisChunk) -> list[dict]:
+        """chunk 范围内的段落（含段内分段与相对 chunk 的偏移）。"""
+        rows = [
+            r
+            for r in self.repo.get_segments(book_id)
+            if r["global_start"] >= chunk.global_start
+            and r["global_end"] <= chunk.global_end
+        ]
+        by_para: dict[tuple[int, int], dict] = {}
+        for row in rows:
+            key = (row["chapter_index"], row["para_index"])
+            group = by_para.setdefault(
+                key,
+                {
+                    "rel_start": row["global_start"] - chunk.global_start,
+                    "rel_end": 0,
+                    "segments": [],
+                },
+            )
+            group["rel_start"] = min(
+                group["rel_start"], row["global_start"] - chunk.global_start
+            )
+            group["rel_end"] = max(
+                group["rel_end"], row["global_end"] - chunk.global_start
+            )
+            group["segments"].append(
+                {
+                    "rel_start": (
+                        row["global_start"] - chunk.global_start
+                    ),
+                    "rel_end": row["global_end"] - chunk.global_start,
+                    "text": row["text"],
+                    "is_dialogue": row["type"] == "dialogue",
+                    "segment_id": _segment_id(row),
+                }
+            )
+        return list(by_para.values())
+
+    def _parse_result(
+        self,
+        chunk: AnalysisChunk,
+        raw: dict | None,
+        dialogue_list: list[MarkedDialogue],
+    ) -> AnalysisResult:
+        result = AnalysisResult(chunk_id=chunk.chunk_id)
+        if raw is None:
+            return result
+
+        text_by_id = {d.segment_id: d.text for d in dialogue_list}
+        result.block_summary = raw.get("block_summary", "")
+        for s_idx, scene in enumerate(raw.get("scenes", [])):
+            # 置信度 = 规则检测器（确定性信号）× 0.4 + LLM 自评 × 0.6。
+            # 此前恒为 0.0，等于丢弃了 detector 已经算出的场景置信度。
+            rule_conf = scene_detector.location_confidence(
+                self._scene_boundaries, chunk.global_start
+            )
+            llm_conf = float(scene.get("confidence", 0.0) or 0.0)
+            result.scenes.append(
+                SceneInfo(
+                    book_id=chunk.book_id,
+                    chapter_index=chunk.chapter_index,
+                    scene_index=s_idx,
+                    start_offset=chunk.global_start,
+                    end_offset=chunk.global_end,
+                    location=scene.get("location", ""),
+                    time_context=scene.get("time_context", ""),
+                    summary=scene.get("summary", ""),
+                    confidence=round(
+                        max(0.0, min(1.0, 0.4 * rule_conf + 0.6 * llm_conf)), 4
+                    ),
+                    characters=[str(c) for c in scene.get("characters", []) or []],
+                )
+            )
+        for item in raw.get("dialogues", []):
+            result.dialogues.append(
+                SpeakerAssignment(
+                    segment_id=item["segment_id"],
+                    speaker_name=item.get("speaker_name", ""),
+                    confidence=item.get("confidence", 0.0),
+                    tone=item.get("tone", ""),
+                    text=item.get("text") or text_by_id.get(item["segment_id"], ""),
+                )
+            )
+        for item in raw.get("new_characters", []):
+            result.new_characters.append(
+                NewCharacter(
+                    name=item["name"],
+                    aliases=item.get("aliases", []),
+                    role_type=item.get("role_type", "未知"),
+                    description=item.get("description", ""),
+                )
+            )
+        result.character_updates = raw.get("character_updates", [])
+        result.relationship_updates = raw.get("relationship_updates", [])
+        result.events = raw.get("events", [])
+        result.facts = raw.get("facts", [])
+        return result
+
+
+def _segment_id(row: dict) -> str:
+    return f"ch{row['chapter_index']}:p{row['para_index']}:s{row['span_index']}"
+
+
+def _segments_to_paragraphs(segments: list[dict]) -> list[ParagraphUnit]:
+    """把 segments 行按 (chapter_index, para_index) 还原为段落单位。
+
+    段级分段精确铺满段落（V1 extract_spans 校验保证），
+    段落文本 = 各分段文本拼接，全局区间 = 首段起点..末段终点。
+    """
+    by_para: dict[tuple[int, int], dict] = {}
+    for row in segments:
+        key = (row["chapter_index"], row["para_index"])
+        group = by_para.setdefault(
+            key,
+            {
+                "chapter_index": row["chapter_index"],
+                "para_index": row["para_index"],
+                "texts": [],
+                "min_start": None,
+                "max_end": None,
+                "is_dialogue": False,
+            },
+        )
+        group["texts"].append(row["text"])
+        group["min_start"] = (
+            row["global_start"]
+            if group["min_start"] is None
+            else min(group["min_start"], row["global_start"])
+        )
+        group["max_end"] = (
+            row["global_end"]
+            if group["max_end"] is None
+            else max(group["max_end"], row["global_end"])
+        )
+        if row["type"] == "dialogue":
+            group["is_dialogue"] = True
+
+    paragraphs: list[ParagraphUnit] = []
+    for (ch_idx, para_idx), group in sorted(by_para.items()):
+        paragraphs.append(
+            ParagraphUnit(
+                text="".join(group["texts"]),
+                global_start=group["min_start"],
+                global_end=group["max_end"],
+                chapter_index=ch_idx,
+                para_index=para_idx,
+                is_dialogue=group["is_dialogue"],
+            )
+        )
+    return paragraphs

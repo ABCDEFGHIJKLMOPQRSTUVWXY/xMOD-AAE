@@ -1,0 +1,1050 @@
+# -*- coding: utf-8 -*-
+"""V2 存储层：AnalysisRepository（参考文档 §19、§20）。
+
+连接生命周期：与 CharacterStore 相同模式 —— 懒连接、check_same_thread=False、
+WAL + foreign_keys=ON；多线程（后台 QThread）下各线程共享同一连接，
+写操作必须走 try/commit/rollback 模式。用毕调用 close()。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import sys
+from typing import Any, Iterable
+
+from analysis_pipeline.models import (
+    AnalysisResult,
+    MemoryItem,
+    NarrativeState,
+    SceneInfo,
+    SpeakerAssignment,
+)
+
+# 允许 UPDATE 的 characters 列白名单（防注入）
+_CHARACTER_FIELDS = {
+    "canonical_name",
+    "gender",
+    "age_group",
+    "personality",
+    "role_type",
+    "speaking_style",
+    "summary",
+    "voice_id",
+    "voice_params",
+    "first_seen",
+    "last_seen",
+    "appearance_count",
+    "status",
+    "pinned",
+    "driver",
+}
+
+
+class AnalysisRepository:
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._conn: sqlite3.Connection | None = None
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+        return self._conn
+
+    def close(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+
+    def _rows(self, sql: str, params: tuple = ()) -> list[dict]:
+        try:
+            conn = self._connect()
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        except Exception as exc:
+            print(f"[AnalysisRepository] query error: {exc}", file=sys.stderr)
+            return []
+
+    def _one(self, sql: str, params: tuple = ()) -> dict | None:
+        rows = self._rows(sql, params)
+        return rows[0] if rows else None
+
+    # ── 书籍结构：chapters / segments ─────────────────────────────
+    def sync_book_structure(self, book_id: str, chapters: list[dict]) -> list[int]:
+        """持久化章节与段级分段结果（打开书籍时调用）。
+
+        Args:
+            chapters: 每项 {"title", "content", "paragraphs": [{
+                "text": 段落文本（segments 偏移的相对基准）,
+                "segments": [{"text", "start", "end", "is_dialogue", "speaker"}]}]}
+
+        坐标：chapter.start_offset/end_offset、segment.global_start/global_end
+        相对全书文本（各章 content 以 "\\n\\n" 连接）；segment.start_offset/
+        end_offset 相对所在段落。重解析会删除旧 chapters（segments 级联）。
+
+        归属保留：重解析前先捕获既有 speaker_id/scene_id（按
+        chapter_index/para_index/span_index/text 定位）与 scenes 行，
+        重建后回填，保证中断续跑（get_done_chunks 跳过已分析 chunk）
+        不丢失归属。
+        """
+        conn = self._connect()
+        chapter_ids: list[int] = []
+        try:
+            attribution = self._capture_segment_attribution(conn, book_id)
+            scenes = self._capture_scenes(conn, book_id)
+            # scenes 行会被级联删除重建：scene_characters 必须先捕获，
+            # 否则重解析（打开书籍即触发）会静默丢掉场景在场角色。
+            scene_characters = self._capture_scene_characters(conn, book_id)
+            conn.execute("DELETE FROM chapters WHERE book_id = ?", (book_id,))
+
+            # ── 第一遍：重建 chapters（收集 chapter_index → 新行 id）──
+            chapter_id_by_index: dict[int, int] = {}
+            chapter_start_by_index: dict[int, int] = {}
+            global_cursor = 0
+            for ch_idx, chapter in enumerate(chapters):
+                title = chapter["title"]
+                content = chapter["content"]
+                content_hash = hashlib.sha1(content.encode("utf-8")).hexdigest()
+
+                start = global_cursor
+                end = global_cursor + len(content)
+                cur = conn.execute(
+                    """INSERT INTO chapters
+                       (book_id, chapter_index, title, start_offset, end_offset,
+                        content_hash)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (book_id, ch_idx, title, start, end, content_hash),
+                )
+                chapter_id_by_index[ch_idx] = cur.lastrowid
+                chapter_start_by_index[ch_idx] = start
+                chapter_ids.append(cur.lastrowid)
+                global_cursor = end + 2
+
+            # ── 恢复 scenes（保留原 id，避免 segments.scene_id 悬空）──
+            for scene in scenes:
+                scene_chapter_id = chapter_id_by_index.get(
+                    scene["chapter_index"]
+                )
+                conn.execute(
+                    """INSERT INTO scenes
+                       (id, book_id, chapter_id, scene_index, start_offset,
+                        end_offset, location, time_context, summary,
+                        current_event, emotional_context, confidence)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        scene["id"],
+                        scene["book_id"],
+                        scene_chapter_id,
+                        scene["scene_index"],
+                        scene["start_offset"],
+                        scene["end_offset"],
+                        scene["location"],
+                        scene["time_context"],
+                        scene["summary"],
+                        scene["current_event"],
+                        scene["emotional_context"],
+                        scene["confidence"],
+                    ),
+                )
+
+            # ── 恢复 scenes 行保留的 scene_characters ────────────────
+            for row in scene_characters:
+                conn.execute(
+                    """INSERT INTO scene_characters
+                       (scene_id, character_id, name, source)
+                       VALUES (?, ?, ?, ?)""",
+                    (
+                        row["scene_id"],
+                        row["character_id"],
+                        row["name"],
+                        row["source"],
+                    ),
+                )
+
+            # ── 第二遍：重建 segments（回填保留的归属）────────────────
+            for ch_idx, chapter in enumerate(chapters):
+                chapter_id = chapter_id_by_index[ch_idx]
+                content = chapter["content"]
+                paragraphs = chapter.get("paragraphs", [])
+                start = chapter_start_by_index[ch_idx]
+
+                # 段落偏移：段落列表（含标题行）精确铺满 content，
+                # 以 find 逐段定位（strip 导致空白差异时回退累计游标）。
+                # span_index 为段内对白序号（dialogue-relative，与
+                # segment_id "s{span}" 一致）；旁白分段记 -1。
+                para_cursor = 0
+                segment_index = 0
+                for para_idx, para in enumerate(paragraphs):
+                    para_text = para["text"]
+                    pos = content.find(para_text, para_cursor)
+                    if pos < 0:
+                        pos = para_cursor
+                    para_cursor = pos
+                    dialogue_counter = 0
+                    for seg in para.get("segments", []):
+                        is_dialogue = bool(seg.get("is_dialogue"))
+                        stored_span = dialogue_counter if is_dialogue else -1
+                        seg_start = para_cursor + int(seg["start"])
+                        seg_end = para_cursor + int(seg["end"])
+                        seg_text = seg.get("text", "")
+                        old = attribution.get(
+                            (ch_idx, para_idx, stored_span, seg_text)
+                        )
+                        old_speaker_id = old[0] if old else seg.get("speaker_id")
+                        old_scene_id = old[1] if old else None
+                        old_source = old[2] if old else ""
+                        conn.execute(
+                            """INSERT INTO segments
+                               (chapter_id, segment_index, type, text,
+                                start_offset, end_offset, global_start,
+                                global_end, para_index, span_index,
+                                speaker_id, scene_id, speaker_source)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                chapter_id,
+                                segment_index,
+                                "dialogue" if is_dialogue else "narration",
+                                seg_text,
+                                seg["start"],
+                                seg["end"],
+                                start + seg_start,
+                                start + seg_end,
+                                para_idx,
+                                stored_span,
+                                old_speaker_id,
+                                old_scene_id,
+                                old_source,
+                            ),
+                        )
+                        if is_dialogue:
+                            dialogue_counter += 1
+                        segment_index += 1
+                    para_cursor += len(para_text) + 2
+
+            conn.commit()
+            return chapter_ids
+        except Exception:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] sync_book_structure error for {book_id}",
+                file=sys.stderr,
+            )
+            raise
+
+    def _capture_scenes(
+        self, conn: sqlite3.Connection, book_id: str
+    ) -> list[dict]:
+        """重解析前捕获 scenes 行（含 chapter_index，供重建时重映射）。"""
+        rows = conn.execute(
+            """SELECT s.*, c.chapter_index AS chapter_index
+               FROM scenes s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ?""",
+            (book_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def _capture_scene_characters(
+        self, conn: sqlite3.Connection, book_id: str
+    ) -> list[dict]:
+        """重解析前捕获 scene_characters 行（scene_id 保持不变即可原样回填）。"""
+        rows = conn.execute(
+            """SELECT sc.scene_id, sc.character_id, sc.name, sc.source
+               FROM scene_characters sc
+               JOIN scenes s ON s.id = sc.scene_id
+               JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ?""",
+            (book_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def _capture_segment_attribution(
+        self, conn: sqlite3.Connection, book_id: str
+    ) -> dict[tuple[int, int, int, str], tuple[int | None, int | None, str]]:
+        """重解析前捕获 segments 归属，key = (chapter_index, para_index, span_index, text)。
+
+        text 参与 key：重解析后偏移可能微调，用文本保证归属回填到同一段。
+        返回 (speaker_id, scene_id, speaker_source)。
+        """
+        rows = conn.execute(
+            """SELECT c.chapter_index, s.para_index, s.span_index,
+                      s.text, s.speaker_id, s.scene_id, s.speaker_source
+               FROM segments s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ?""",
+            (book_id,),
+        ).fetchall()
+        return {
+            (r["chapter_index"], r["para_index"], r["span_index"], r["text"]): (
+                r["speaker_id"],
+                r["scene_id"],
+                r["speaker_source"] or "",
+            )
+            for r in rows
+        }
+
+    def get_chapters(self, book_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM chapters WHERE book_id = ? ORDER BY chapter_index",
+            (book_id,),
+        )
+
+    def get_chapter_by_index(self, book_id: str, chapter_index: int) -> dict | None:
+        return self._one(
+            "SELECT * FROM chapters WHERE book_id = ? AND chapter_index = ?",
+            (book_id, chapter_index),
+        )
+
+    def get_segments(self, book_id: str) -> list[dict]:
+        return self._rows(
+            """SELECT s.*, c.chapter_index
+               FROM segments s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ?
+               ORDER BY c.chapter_index, s.segment_index""",
+            (book_id,),
+        )
+
+    def get_segments_by_chapter(self, chapter_id: int) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM segments WHERE chapter_id = ? ORDER BY segment_index",
+            (chapter_id,),
+        )
+
+    def get_dialogue_segments(self, book_id: str) -> list[dict]:
+        return self._rows(
+            """SELECT s.*, c.chapter_index
+               FROM segments s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ? AND s.type = 'dialogue'
+               ORDER BY c.chapter_index, s.segment_index""",
+            (book_id,),
+        )
+
+    def resolve_segment(self, book_id: str, segment_id: str) -> dict | None:
+        """按程序生成的 segment_id（"ch{index}:p{para}:s{span}"）查段。"""
+        parts = segment_id.split(":")
+        if len(parts) != 3:
+            return None
+        try:
+            ch_index = int(parts[0].removeprefix("ch"))
+            para = int(parts[1].removeprefix("p"))
+            span = int(parts[2].removeprefix("s"))
+        except ValueError:
+            return None
+        return self._one(
+            """SELECT s.*, c.chapter_index
+               FROM segments s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ? AND c.chapter_index = ?
+                 AND s.para_index = ? AND s.span_index = ?""",
+            (book_id, ch_index, para, span),
+        )
+
+    def update_segment_attribution(
+        self,
+        segment_id: int,
+        speaker_id: int | None,
+        scene_id: int | None = None,
+        source: str = "",
+    ):
+        """写入段级说话人归属；source 标记来源（'manual'=人工指定，''=LLM）。"""
+        try:
+            conn = self._connect()
+            conn.execute(
+                "UPDATE segments SET speaker_id = ?, scene_id = COALESCE(?, scene_id), "
+                "speaker_source = ? WHERE id = ?",
+                (speaker_id, scene_id, source, segment_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] update_segment_attribution error: {exc}",
+                file=sys.stderr,
+            )
+
+    # ── characters / aliases ───────────────────────────────────────
+    def get_character_by_name(self, book_id: str, name: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM characters WHERE book_id = ? AND (name = ? OR canonical_name = ?)",
+            (book_id, name, name),
+        )
+
+    def get_character(self, character_id: int) -> dict | None:
+        return self._one("SELECT * FROM characters WHERE id = ?", (character_id,))
+
+    def list_characters(self, book_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM characters WHERE book_id = ? ORDER BY id", (book_id,)
+        )
+
+    def get_or_create_character(
+        self,
+        book_id: str,
+        name: str,
+        canonical_name: str = "",
+        role_type: str = "未知",
+        first_seen: str = "",
+    ) -> int:
+        """按名字（name 或 canonical_name）查找角色，找不到则创建并返回 id。"""
+        existing = self.get_character_by_name(book_id, name)
+        if existing:
+            return existing["id"]
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """INSERT INTO characters
+                   (book_id, name, canonical_name, role_type, first_seen, status)
+                   VALUES (?, ?, ?, ?, ?, 'active')""",
+                (book_id, name, canonical_name or name, role_type, first_seen),
+            )
+            conn.commit()
+            return cur.lastrowid
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] get_or_create_character error: {exc}", file=sys.stderr)
+            raise
+
+    def update_character(self, character_id: int, **fields):
+        allowed = {k: v for k, v in fields.items() if k in _CHARACTER_FIELDS}
+        if not allowed:
+            return
+        assignments = ", ".join(f"{k} = ?" for k in allowed)
+        try:
+            conn = self._connect()
+            conn.execute(
+                f"UPDATE characters SET {assignments} WHERE id = ?",
+                (*allowed.values(), character_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] update_character error: {exc}", file=sys.stderr)
+
+    def add_alias(
+        self,
+        character_id: int,
+        alias: str,
+        alias_type: str = "nickname",
+        confidence: float = 0.0,
+        source: str = "",
+    ):
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT OR IGNORE INTO character_aliases
+                   (character_id, alias, alias_type, confidence, source)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (character_id, alias, alias_type, confidence, source),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] add_alias error: {exc}", file=sys.stderr)
+
+    def get_alias(self, book_id: str, alias: str) -> dict | None:
+        return self._one(
+            """SELECT a.*, c.name AS canonical_name
+               FROM character_aliases a
+               JOIN characters c ON c.id = a.character_id
+               WHERE c.book_id = ? AND a.alias = ?""",
+            (book_id, alias),
+        )
+
+    def list_aliases(self, book_id: str) -> list[dict]:
+        return self._rows(
+            """SELECT a.*, c.name AS canonical_name
+               FROM character_aliases a
+               JOIN characters c ON c.id = a.character_id
+               WHERE c.book_id = ? ORDER BY a.id""",
+            (book_id,),
+        )
+
+    # ── scenes ─────────────────────────────────────────────────────
+    def save_scene(self, scene: SceneInfo) -> int:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """INSERT INTO scenes
+                   (book_id, chapter_id, scene_index, start_offset, end_offset,
+                    location, time_context, summary, current_event,
+                    emotional_context, confidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    scene.book_id,
+                    scene.chapter_id,
+                    scene.scene_index,
+                    scene.start_offset,
+                    scene.end_offset,
+                    scene.location,
+                    scene.time_context,
+                    scene.summary,
+                    scene.current_event,
+                    scene.emotional_context,
+                    scene.confidence,
+                ),
+            )
+            conn.commit()
+            return cur.lastrowid
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] save_scene error: {exc}", file=sys.stderr)
+            raise
+
+    def get_scenes(self, book_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM scenes WHERE book_id = ? ORDER BY id", (book_id,)
+        )
+
+    def get_scene(self, scene_id: int) -> dict | None:
+        return self._one("SELECT * FROM scenes WHERE id = ?", (scene_id,))
+
+    # ── 场景↔角色（§12 Scene.characters，schema v3）─────────────────
+    def replace_scene_characters(
+        self, scene_id: int, names: list[str], source: str = "llm"
+    ):
+        """整体替换某场景的在场角色（幂等重跑：先删后插）。"""
+        cleaned = [n.strip() for n in names if str(n).strip()]
+        try:
+            conn = self._connect()
+            conn.execute(
+                "DELETE FROM scene_characters WHERE scene_id = ?", (scene_id,)
+            )
+            for name in dict.fromkeys(cleaned):
+                conn.execute(
+                    """INSERT INTO scene_characters (scene_id, name, source)
+                       VALUES (?, ?, ?)""",
+                    (scene_id, name, source),
+                )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] replace_scene_characters error: {exc}",
+                file=sys.stderr,
+            )
+
+    def link_scene_characters(self, scene_id: int, book_id: str):
+        """把场景内已能解析的称呼回填 character_id（按 name/canonical 匹配）。
+
+        book_id 必须参与匹配：不同书里同名角色（「张三」）不得互相串。
+        """
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, name FROM scene_characters WHERE scene_id = ?",
+                (scene_id,),
+            ).fetchall()
+            for row in rows:
+                char = self._one(
+                    """SELECT id FROM characters
+                       WHERE book_id = ? AND (name = ? OR canonical_name = ?)""",
+                    (book_id, row["name"], row["name"]),
+                )
+                if char is not None:
+                    conn.execute(
+                        "UPDATE scene_characters SET character_id = ? WHERE id = ?",
+                        (char["id"], row["id"]),
+                    )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] link_scene_characters error: {exc}",
+                file=sys.stderr,
+            )
+
+    def get_scene_characters(self, scene_id: int) -> list[dict]:
+        """场景在场角色；character_id 可能为 NULL（尚未解析的称呼）。"""
+        return self._rows(
+            """SELECT sc.id, sc.scene_id, sc.character_id, sc.name, sc.source,
+                      c.name AS canonical_name
+               FROM scene_characters sc
+               LEFT JOIN characters c ON c.id = sc.character_id
+               WHERE sc.scene_id = ?
+               ORDER BY sc.id""",
+            (scene_id,),
+        )
+
+    def clear_scene_characters_for_range(
+        self, book_id: str, global_start: int, global_end: int
+    ):
+        """清空区间内场景的到场角色（局部重分析时随场景一起重建）。"""
+        try:
+            conn = self._connect()
+            conn.execute(
+                """DELETE FROM scene_characters WHERE scene_id IN (
+                       SELECT id FROM scenes
+                       WHERE book_id = ? AND start_offset >= ? AND end_offset <= ?
+                   )""",
+                (book_id, global_start, global_end),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_scene_characters_for_range error: {exc}",
+                file=sys.stderr,
+            )
+
+    def get_scene_by_offset(self, book_id: str, global_offset: int) -> dict | None:
+        return self._one(
+            """SELECT * FROM scenes
+               WHERE book_id = ? AND start_offset <= ? AND end_offset > ?
+               ORDER BY id LIMIT 1""",
+            (book_id, global_offset, global_offset),
+        )
+
+    # ── narrative states ───────────────────────────────────────────
+    def save_narrative_state(self, book_id: str, chunk_id: str, state: NarrativeState):
+        payload = json.dumps(
+            {
+                "current_chapter": state.current_chapter,
+                "current_scene_id": state.current_scene_id,
+                "active_characters": state.active_characters,
+                "relationship_updates": state.relationship_updates,
+                "major_events": state.major_events,
+                "recent_summary": state.recent_summary,
+                "recent_dialogue": state.recent_dialogue,
+                "important_facts": state.important_facts,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT INTO narrative_states
+                   (book_id, chunk_id, current_scene_id, summary, state_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (book_id, chunk_id, state.current_scene_id, state.recent_summary, payload),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] save_narrative_state error: {exc}", file=sys.stderr)
+
+    def get_latest_narrative_state(self, book_id: str) -> dict | None:
+        return self._one(
+            """SELECT * FROM narrative_states
+               WHERE book_id = ? ORDER BY id DESC LIMIT 1""",
+            (book_id,),
+        )
+
+    def get_narrative_state_by_id(self, state_id: int) -> dict | None:
+        return self._one(
+            "SELECT * FROM narrative_states WHERE id = ?", (state_id,)
+        )
+
+    # ── analysis results / processing history ──────────────────────
+    def save_analysis_result(
+        self,
+        book_id: str,
+        chunk_id: str,
+        result: AnalysisResult,
+        status: str = "ok",
+        confidence: float = 0.0,
+        version_id: int | None = None,
+    ):
+        payload = json.dumps(
+            {
+                "block_summary": result.block_summary,
+                "scenes": [s.__dict__ for s in result.scenes],
+                "dialogues": [d.__dict__ for d in result.dialogues],
+                "new_characters": [c.__dict__ for c in result.new_characters],
+                "character_updates": result.character_updates,
+                "relationship_updates": result.relationship_updates,
+                "events": result.events,
+                "facts": result.facts,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT INTO analysis_results
+                   (book_id, chunk_id, analysis_version_id, result_json, status, confidence)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (book_id, chunk_id, version_id, payload, status, confidence),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] save_analysis_result error: {exc}", file=sys.stderr)
+
+    def get_analysis_result(self, book_id: str, chunk_id: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM analysis_results WHERE book_id = ? AND chunk_id = ?",
+            (book_id, chunk_id),
+        )
+
+    def clear_analysis_result(self, book_id: str, chunk_id: str):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "DELETE FROM analysis_results WHERE book_id = ? AND chunk_id = ?",
+                (book_id, chunk_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_analysis_result error: {exc}",
+                file=sys.stderr,
+            )
+
+    def clear_processing_history(self, book_id: str, chunk_id: str):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "DELETE FROM processing_history WHERE book_id = ? AND chunk_id = ?",
+                (book_id, chunk_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_processing_history error: {exc}",
+                file=sys.stderr,
+            )
+
+    def clear_narrative_state(self, book_id: str, chunk_id: str):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "DELETE FROM narrative_states WHERE book_id = ? AND chunk_id = ?",
+                (book_id, chunk_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_narrative_state error: {exc}",
+                file=sys.stderr,
+            )
+
+    def clear_segment_attribution_for_range(
+        self, book_id: str, global_start: int, global_end: int
+    ):
+        """清空区间内的段级归属；人工指定（speaker_source='manual'）保留。"""
+        try:
+            conn = self._connect()
+            conn.execute(
+                """UPDATE segments SET speaker_id = NULL, scene_id = NULL
+                   WHERE chapter_id IN (
+                       SELECT id FROM chapters WHERE book_id = ?
+                   )
+                   AND global_start >= ? AND global_end <= ?
+                   AND (speaker_source IS NULL OR speaker_source != 'manual')""",
+                (book_id, global_start, global_end),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_segment_attribution error: {exc}",
+                file=sys.stderr,
+            )
+
+    def clear_scenes_for_range(
+        self, book_id: str, global_start: int, global_end: int
+    ):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "DELETE FROM scenes WHERE book_id = ? "
+                "AND start_offset >= ? AND end_offset <= ?",
+                (book_id, global_start, global_end),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] clear_scenes_for_range error: {exc}",
+                file=sys.stderr,
+            )
+
+    def get_processed_chunks(self, book_id: str, status: str = "ok") -> set[str]:
+        """已分析 chunk 集合（断点续跑用）。
+
+        status 默认 "ok"（只续跑成功的）；传空串返回全部。
+        """
+        if status:
+            return {
+                r["chunk_id"]
+                for r in self._rows(
+                    "SELECT DISTINCT chunk_id FROM analysis_results "
+                    "WHERE book_id = ? AND status = ?",
+                    (book_id, status),
+                )
+            }
+        return {
+            r["chunk_id"]
+            for r in self._rows(
+                "SELECT DISTINCT chunk_id FROM analysis_results "
+                "WHERE book_id = ?",
+                (book_id,),
+            )
+        }
+
+    def get_done_chunks(self, book_id: str) -> set[str]:
+        """已入库且无需自动重跑的 chunk（ok + low_confidence）。
+
+        仅 failed 的 chunk 会被全量分析重跑；低置信度结果保留在库中，
+        供局部重新分析（M9）定向处理。
+        """
+        return {
+            r["chunk_id"]
+            for r in self._rows(
+                "SELECT DISTINCT chunk_id FROM analysis_results "
+                "WHERE book_id = ? AND status != 'failed'",
+                (book_id,),
+            )
+        }
+
+    def start_stage(self, book_id: str, chunk_id: str, stage: str) -> int:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """INSERT INTO processing_history
+                   (book_id, chunk_id, stage, status)
+                   VALUES (?, ?, ?, 'running')""",
+                (book_id, chunk_id, stage),
+            )
+            conn.commit()
+            return cur.lastrowid
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] start_stage error: {exc}", file=sys.stderr)
+            return -1
+
+    def finish_stage(
+        self, history_id: int, status: str = "done", error_message: str = ""
+    ):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "UPDATE processing_history SET status = ?, finished_at = "
+                "datetime('now'), error_message = ? WHERE id = ?",
+                (status, error_message, history_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] finish_stage error: {exc}", file=sys.stderr)
+
+    def get_processing_history(self, book_id: str, chunk_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM processing_history WHERE book_id = ? AND chunk_id = ? "
+            "ORDER BY id",
+            (book_id, chunk_id),
+        )
+
+    # ── character states / relationships ──────────────────────────
+    def upsert_character_state(
+        self,
+        character_id: int,
+        scene_id: int | None,
+        state_type: str,
+        state_value: str,
+        source_segment_id: int | None,
+    ):
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT INTO character_states
+                   (character_id, scene_id, state_type, state_value,
+                    source_segment_id)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (character_id, scene_id, state_type, state_value, source_segment_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] upsert_character_state error: {exc}",
+                file=sys.stderr,
+            )
+
+    def save_relationship(
+        self,
+        book_id: str,
+        character_a: int,
+        character_b: int,
+        relationship_type: str,
+        status: str,
+        confidence: float,
+        source_segment_id: int | None,
+    ):
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT INTO relationships
+                   (book_id, character_a, character_b, relationship_type,
+                    status, confidence, source_segment_id, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                (
+                    book_id,
+                    character_a,
+                    character_b,
+                    relationship_type,
+                    status,
+                    confidence,
+                    source_segment_id,
+                ),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] save_relationship error: {exc}",
+                file=sys.stderr,
+            )
+
+    def get_relationships(self, book_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM relationships WHERE book_id = ? ORDER BY id DESC",
+            (book_id,),
+        )
+
+    def get_character_states(self, book_id: str) -> list[dict]:
+        return self._rows(
+            """SELECT cs.*, c.name AS character_name
+               FROM character_states cs
+               JOIN characters c ON c.id = cs.character_id
+               WHERE c.book_id = ? ORDER BY cs.id""",
+            (book_id,),
+        )
+
+    # ── memory items ───────────────────────────────────────────────
+    def upsert_memory_item(self, item: MemoryItem):
+        try:
+            conn = self._connect()
+            if item.item_id:
+                conn.execute(
+                    """UPDATE memory_items SET item_type = ?, entity_id = ?,
+                       content = ?, priority = ?, last_used_chunk = ?, status = ?
+                       WHERE id = ?""",
+                    (
+                        item.item_type,
+                        item.entity_id,
+                        item.content,
+                        item.priority,
+                        item.last_used_chunk,
+                        item.status,
+                        item.item_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO memory_items
+                       (book_id, item_type, entity_id, content, priority,
+                        last_used_chunk, status)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        item.book_id,
+                        item.item_type,
+                        item.entity_id,
+                        item.content,
+                        item.priority,
+                        item.last_used_chunk,
+                        item.status,
+                    ),
+                )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] upsert_memory_item error: {exc}", file=sys.stderr)
+
+    def get_memory_items(
+        self, book_id: str, status: str = "", limit: int = 100
+    ) -> list[dict]:
+        if status:
+            return self._rows(
+                "SELECT * FROM memory_items WHERE book_id = ? AND status = ? "
+                "ORDER BY priority DESC, id LIMIT ?",
+                (book_id, status, limit),
+            )
+        return self._rows(
+            "SELECT * FROM memory_items WHERE book_id = ? "
+            "ORDER BY priority DESC, id LIMIT ?",
+            (book_id, limit),
+        )
+
+    # ── analysis versions ──────────────────────────────────────────
+    def create_analysis_version(
+        self,
+        book_id: str,
+        version_name: str,
+        model_name: str = "",
+        prompt_version: str = "",
+        analyzer_version: str = "",
+    ) -> int:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """INSERT INTO analysis_versions
+                   (book_id, version_name, model_name, prompt_version,
+                    analyzer_version, status)
+                   VALUES (?, ?, ?, ?, ?, 'running')""",
+                (book_id, version_name, model_name, prompt_version, analyzer_version),
+            )
+            conn.commit()
+            return cur.lastrowid
+        except Exception as exc:
+            conn.rollback()
+            print(f"[AnalysisRepository] create_analysis_version error: {exc}", file=sys.stderr)
+            raise
+
+    def get_analysis_versions(self, book_id: str) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM analysis_versions WHERE book_id = ? ORDER BY id DESC",
+            (book_id,),
+        )
+
+    def set_version_status(self, version_id: int, status: str):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "UPDATE analysis_versions SET status = ? WHERE id = ?",
+                (status, version_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] set_version_status error: {exc}",
+                file=sys.stderr,
+            )
+
+    def set_book_current_version(self, book_id: str, version_id: int):
+        try:
+            conn = self._connect()
+            conn.execute(
+                "UPDATE books SET current_analysis_version_id = ? WHERE id = ?",
+                (version_id, book_id),
+            )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            print(
+                f"[AnalysisRepository] set_book_current_version error: {exc}",
+                file=sys.stderr,
+            )
+
+    def get_book_current_version(self, book_id: str) -> dict | None:
+        return self._one(
+            """SELECT v.* FROM books b
+               JOIN analysis_versions v ON v.id = b.current_analysis_version_id
+               WHERE b.id = ?""",
+            (book_id,),
+        )
+
+    def get_analysis_results_by_version(
+        self, book_id: str, version_id: int
+    ) -> list[dict]:
+        return self._rows(
+            "SELECT * FROM analysis_results "
+            "WHERE book_id = ? AND analysis_version_id = ? ORDER BY id",
+            (book_id, version_id),
+        )

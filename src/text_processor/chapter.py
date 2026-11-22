@@ -11,6 +11,10 @@ _PATTERNS: list[re.Pattern[str]] = [
 
 
 def split(text: str) -> list[tuple[str, str]]:
+    # 归一化行尾：QPlainTextEdit 会把 \r\n 折叠为 \n，若保留 \r 则所有
+    # 高亮偏移量（按 Python 字符数计算）会与 Qt 文档位置逐行错位。
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
     for pattern in _PATTERNS:
         matches = list(pattern.finditer(text))
         if not matches:

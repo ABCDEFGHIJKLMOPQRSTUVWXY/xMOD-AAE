@@ -1,6 +1,6 @@
+import os
 import pygame
 import pygame.mixer
-import time
 
 
 class AudioPlayer:
@@ -15,15 +15,24 @@ class AudioPlayer:
         self._chunks = chunks
 
     def play_chunk(self, chunk_index: int) -> bool:
+        """Try to start playing a chunk immediately (non-blocking).
+
+        Returns True only when the chunk is already synthesised and could be
+        handed to pygame right now. When the chunk is not ready yet (synthesis
+        still running) or permanently failed, returns False so the caller can
+        wait for ``chunk_ready`` / ``chunk_failed`` instead of blocking the GUI
+        thread for a fixed timeout.
+        """
         if chunk_index < 0 or chunk_index >= len(self._chunks):
             return False
 
         chunk = self._chunks[chunk_index]
 
-        if not chunk.ready_event.wait(timeout=5.0):
+        if getattr(chunk, "failed", False):
             return False
-
-        if not chunk.mp3_path:
+        if not chunk.ready_event.is_set() or not chunk.mp3_path:
+            return False
+        if not os.path.isfile(chunk.mp3_path):
             return False
 
         try:
@@ -34,6 +43,8 @@ class AudioPlayer:
             self._paused = False
             return True
         except pygame.error:
+            # Corrupt / undecodable file: surface it instead of silent silence.
+            chunk.failed = True
             return False
 
     def pause(self):

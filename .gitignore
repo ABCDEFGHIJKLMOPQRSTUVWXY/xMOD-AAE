@@ -6,3 +6,6 @@ __pycache__/
 dist/
 build/
 .kilo/
+node_modules/
+npm-debug.log*
+*.tsbuildinfo
