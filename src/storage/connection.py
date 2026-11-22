@@ -25,11 +25,18 @@ BUSY_TIMEOUT_MS = 5000
 
 
 def configure(conn: sqlite3.Connection) -> sqlite3.Connection:
-    """统一连接配置；幂等。"""
+    """统一连接配置；幂等。
+
+    注意顺序与条件：busy_timeout 必须先设，否则后面的语句撞锁就直接失败；
+    journal_mode 只在不是 WAL 时才去改——在并发写时执行 PRAGMA journal_mode=WAL
+    会要求独占锁，新连接一多就报 "database is locked"。
+    """
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
     conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    if str(mode).lower() != "wal":
+        conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
@@ -58,6 +65,26 @@ class Database:
             with self._lock:
                 self._connections.append(conn)
         return conn
+
+    def close_thread_connection(self) -> None:
+        """只关当前线程的连接。
+
+        共享 Database 上不能跨线程 close：别的线程可能正拿着这条连接处于事务中，
+        从外部关闭会留下未释放的锁（表现为后续写入一直 "database is locked"）。
+        """
+        conn = getattr(self._local, "conn", None)
+        self._local.conn = None
+        if conn is None:
+            return
+        with self._lock:
+            try:
+                self._connections.remove(conn)
+            except ValueError:
+                pass
+        try:
+            conn.close()
+        except Exception:
+            pass
 
     def close_all(self) -> None:
         with self._lock:

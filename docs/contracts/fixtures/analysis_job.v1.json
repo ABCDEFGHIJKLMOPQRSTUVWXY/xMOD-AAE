@@ -1,5 +1,7 @@
 {
   "state": "running",
+  "phase": "running",
+  "jobId": "job-3f2a",
   "kind": "full",
   "bookId": "fixture-book",
   "segmentIds": [],
@@ -7,5 +9,6 @@
   "total": 48,
   "message": "正在分析第 12/48 块",
   "error": null,
-  "resultCount": 12
+  "resultCount": 12,
+  "cancelSeq": 0
 }

@@ -131,7 +131,18 @@ export interface CacheInfo {
 }
 
 export interface AnalysisStatus {
-  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'
+  // state 保持旧语义（done 覆盖 completed/partial），完整生命周期看 phase
+  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+  phase?:
+    | 'queued'
+    | 'running'
+    | 'cancelling'
+    | 'completed'
+    | 'partial'
+    | 'failed'
+    | 'cancelled'
+    | 'interrupted'
+  jobId?: string
   kind?: 'full' | 'reanalyze'
   bookId?: string
   segmentIds?: string[]
@@ -140,4 +151,7 @@ export interface AnalysisStatus {
   message?: string
   error?: string | null
   resultCount?: number
+  cancelSeq?: number
+  cancelling?: boolean
+  interrupted?: boolean
 }

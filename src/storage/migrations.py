@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 5
+CURRENT_VERSION = 6
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -266,6 +266,32 @@ CREATE INDEX IF NOT EXISTS idx_manual_overrides_book
     ON manual_overrides(book_id, target_kind);
 """
 
+# v6：任务状态持久化需要进度与取消信息（P1-05）。工作线程句柄仍然只存在内存里。
+_JOB_COLUMNS: list[tuple[str, str, str]] = [
+    ("analysis_jobs", "current", "ALTER TABLE analysis_jobs ADD COLUMN current INTEGER NOT NULL DEFAULT 0"),
+    ("analysis_jobs", "total", "ALTER TABLE analysis_jobs ADD COLUMN total INTEGER NOT NULL DEFAULT 0"),
+    (
+        "analysis_jobs",
+        "message",
+        "ALTER TABLE analysis_jobs ADD COLUMN message TEXT NOT NULL DEFAULT ''",
+    ),
+    (
+        "analysis_jobs",
+        "result_count",
+        "ALTER TABLE analysis_jobs ADD COLUMN result_count INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "analysis_jobs",
+        "segment_ids_json",
+        "ALTER TABLE analysis_jobs ADD COLUMN segment_ids_json TEXT NOT NULL DEFAULT '[]'",
+    ),
+    (
+        "analysis_jobs",
+        "manual_revision",
+        "ALTER TABLE analysis_jobs ADD COLUMN manual_revision INTEGER NOT NULL DEFAULT 0",
+    ),
+]
+
 _MANUAL_COLUMNS: list[tuple[str, str, str]] = [
     (
         "books",
@@ -375,7 +401,18 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v4(conn)
     if version < 5:
         _migrate_v5(conn)
+    if version < 6:
+        _migrate_v6(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate_v6(conn: sqlite3.Connection) -> int:
+    """任务表补进度/取消字段（P1-05）。"""
+    for table, column, ddl in _JOB_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+    conn.execute("PRAGMA user_version = 6")
+    conn.commit()
+    return 6
 
 
 def _migrate_v5(conn: sqlite3.Connection) -> int:

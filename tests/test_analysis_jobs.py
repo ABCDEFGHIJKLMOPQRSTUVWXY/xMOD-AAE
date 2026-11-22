@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""P1-05：任务状态持久化、单执行槽、取消语义与中断恢复。"""
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+
+from character_engine.character_store import CharacterStore
+from server.analysis_jobs import (
+    AnalysisJobManager,
+    JobCancelled,
+    JobConflictError,
+)
+from storage.repository import AnalysisRepository
+
+
+def _wait(predicate, timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class StubPublisher:
+    """可控发布方：quick / block / wait_cancel。"""
+
+    def __init__(self, mode: str = "quick") -> None:
+        self.mode = mode
+        self.calls = 0
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def run(self, job, deps, progress, cancel_check):
+        self.calls += 1
+        progress(1, 2, "块 1")
+        self.started.set()
+        if self.mode == "block":
+            self.release.wait(5)
+            return 2
+        if self.mode == "wait_cancel":
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if cancel_check():
+                    raise JobCancelled()
+                time.sleep(0.01)
+            raise AssertionError("取消信号没有到达发布方")
+        return 2
+
+
+class _Deps:
+    def __init__(self, store):
+        self.store = store
+        self.playback = None
+        self.driver_manager = None
+        self.current_driver_id = "edge-tts"
+
+
+@pytest.fixture()
+def env(tmp_path):
+    db_path = str(tmp_path / "store.db")
+    store = CharacterStore(db_path)
+    store.init_db()
+    store.add_book("b1", "测试书", str(tmp_path / "novel.txt"))
+
+    def repo_factory():
+        return AnalysisRepository(db_path)
+
+    events: list = []
+
+    def emit(event, data=None):
+        events.append((event, data))
+
+    yield store, repo_factory, emit, events
+    store.close()
+
+
+def _manager(repo_factory, emit, publisher):
+    store = None
+    deps_provider = lambda: _Deps(store)  # noqa: E731
+    return AnalysisJobManager(
+        emit,
+        deps_provider,
+        publisher=publisher,
+        repo_factory=repo_factory,
+    )
+
+
+def test_job_state_is_persisted_and_completes(env):
+    _store, repo_factory, emit, events = env
+    publisher = StubPublisher("quick")
+    manager = _manager(repo_factory, emit, publisher)
+
+    job = manager.start_full("b1")
+    assert manager.wait_for_idle(5)
+
+    repo = repo_factory()
+    try:
+        row = repo.get_job(job.job_id)
+        assert row["state"] == "completed"
+        assert row["result_count"] == 2
+        assert row["finished_at"]
+        status = manager.status()
+        assert status["jobId"] == job.job_id
+        assert status["phase"] == "completed"
+        assert status["state"] == "done", "旧前端只认识 done/running/failed/cancelled"
+        assert status["resultCount"] == 2
+    finally:
+        repo.close()
+
+    status_events = [data for (event, data) in events if event == "analysis_status"]
+    assert status_events and all(data.get("jobId") == job.job_id for data in status_events)
+
+
+def test_second_start_is_rejected_while_running(env):
+    _store, repo_factory, emit, _events = env
+    publisher = StubPublisher("block")
+    manager = _manager(repo_factory, emit, publisher)
+
+    manager.start_full("b1")
+    assert publisher.started.wait(5)
+
+    with pytest.raises(JobConflictError):
+        manager.start_full("b1")
+    with pytest.raises(JobConflictError):
+        manager.start_reanalyze("b1", ["ch0:p0:s1"])
+
+    publisher.release.set()
+    assert manager.wait_for_idle(5)
+
+
+def test_cancel_marks_cancelling_then_cancelled_and_frees_slot(env):
+    _store, repo_factory, emit, _events = env
+    publisher = StubPublisher("wait_cancel")
+    manager = _manager(repo_factory, emit, publisher)
+
+    job = manager.start_full("b1")
+    assert publisher.started.wait(5)
+    repo = repo_factory()
+    try:
+        assert _wait(lambda: repo.get_job(job.job_id)["state"] == "running")
+    finally:
+        repo.close()
+
+    status = manager.cancel()
+    assert status["phase"] == "cancelling", "取消只进 cancelling，不是完成"
+    assert status["state"] == "running"
+    assert status.get("cancelling") is True
+
+    assert manager.wait_for_idle(5)
+    repo = repo_factory()
+    try:
+        assert repo.get_job(job.job_id)["state"] == "cancelled"
+        assert repo.get_active_job() is None, "线程退出后执行槽必须释放"
+    finally:
+        repo.close()
+
+    # 槽已释放：可以再启动
+    publisher.mode = "quick"
+    again = manager.start_full("b1")
+    assert again.job_id != job.job_id
+    assert manager.wait_for_idle(5)
+
+
+def test_restart_marks_interrupted_without_rerunning(env):
+    _store, repo_factory, emit, _events = env
+    repo = repo_factory()
+    try:
+        identity = repo.ensure_book_identity("b1")
+        repo.create_job(
+            "job-old",
+            "b1",
+            identity["revision_id"],
+            identity["chunk_plan_id"],
+        )
+        repo.update_job_state("job-old", "running")
+    finally:
+        repo.close()
+
+    publisher = StubPublisher("quick")
+    manager = _manager(repo_factory, emit, publisher)
+
+    repo = repo_factory()
+    try:
+        row = repo.get_job("job-old")
+        assert row["state"] == "interrupted"
+        assert row["error_code"] == "process-interrupted"
+    finally:
+        repo.close()
+
+    status = manager.status()
+    assert status["phase"] == "interrupted"
+    assert status.get("interrupted") is True
+    assert publisher.calls == 0, "重启不得自动恢复任务（避免再次计费）"

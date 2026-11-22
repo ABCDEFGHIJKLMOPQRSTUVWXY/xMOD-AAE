@@ -58,7 +58,7 @@ class AnalysisRepository(TransactionalStorage):
         return self._db.connection()
 
     def close(self):
-        self._db.close_all()
+        self._db.close_thread_connection()
 
     def _rows(self, sql: str, params: tuple = ()) -> list[dict]:
         """查询失败必须抛出：返回空列表会把「库坏了」伪装成「没有数据」。"""
@@ -1071,14 +1071,26 @@ class AnalysisRepository(TransactionalStorage):
         chunk_plan_id: str,
         kind: str = "full",
         config_hash: str = "",
+        segment_ids: list[str] | None = None,
+        manual_revision: int = 0,
     ) -> None:
         conn = self._connect()
         try:
             conn.execute(
                 """INSERT INTO analysis_jobs
-                   (job_id, book_id, revision_id, chunk_plan_id, kind, state, config_hash)
-                   VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
-                (job_id, book_id, revision_id, chunk_plan_id, kind, config_hash),
+                   (job_id, book_id, revision_id, chunk_plan_id, kind, state,
+                    config_hash, segment_ids_json, manual_revision)
+                   VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)""",
+                (
+                    job_id,
+                    book_id,
+                    revision_id,
+                    chunk_plan_id,
+                    kind,
+                    config_hash,
+                    json.dumps(list(segment_ids or []), ensure_ascii=False),
+                    int(manual_revision),
+                ),
             )
             self._commit(conn)
         except Exception as exc:
@@ -1373,3 +1385,118 @@ class AnalysisRepository(TransactionalStorage):
             "ORDER BY revision",
             (book_id, target_kind),
         )
+
+    # ── 任务状态持久化（P1-05）──────────────────────────────────────
+    JOB_ACTIVE_STATES = ("queued", "running", "cancelling")
+
+    @atomic
+    def update_job_progress(
+        self,
+        job_id: str,
+        current: int | None = None,
+        total: int | None = None,
+        message: str | None = None,
+        result_count: int | None = None,
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """UPDATE analysis_jobs SET
+                       current = COALESCE(?, current),
+                       total = COALESCE(?, total),
+                       message = COALESCE(?, message),
+                       result_count = COALESCE(?, result_count),
+                       updated_at = datetime('now')
+                   WHERE job_id = ?""",
+                (current, total, message, result_count, job_id),
+            )
+            self._commit(conn)
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("update_job_progress", exc) from exc
+
+    @atomic
+    def request_job_cancel(self, job_id: str) -> int:
+        """活动任务 -> cancelling 并递增取消序号；返回新序号，0 表示无可取消任务。
+
+        取消是控制面写入：分析线程可能正在密集写库，这里对 "database is locked"
+        做有限重试，避免用户点取消时直接拿到 500。
+        """
+        import time
+
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT state, cancel_seq FROM analysis_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None or row[0] not in self.JOB_ACTIVE_STATES:
+                return 0
+            seq = int(row[1] or 0) + 1
+            for attempt in range(6):
+                try:
+                    conn.execute(
+                        "UPDATE analysis_jobs SET state = 'cancelling', cancel_seq = ?, "
+                        "updated_at = datetime('now') WHERE job_id = ?",
+                        (seq, job_id),
+                    )
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc) or attempt == 5:
+                        raise
+                    time.sleep(0.1 * (attempt + 1))
+            self._commit(conn)
+            return seq
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("request_job_cancel", exc) from exc
+
+    def get_job_cancel_seq(self, job_id: str) -> int:
+        row = self._one(
+            "SELECT cancel_seq FROM analysis_jobs WHERE job_id = ?", (job_id,)
+        )
+        return int(row["cancel_seq"] or 0) if row else 0
+
+    def get_active_job(self) -> dict | None:
+        placeholders = ",".join("?" for _ in self.JOB_ACTIVE_STATES)
+        return self._one(
+            f"SELECT * FROM analysis_jobs WHERE state IN ({placeholders}) "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            self.JOB_ACTIVE_STATES,
+        )
+
+    def get_latest_job(self, book_id: str | None = None) -> dict | None:
+        if book_id is None:
+            return self._one(
+                "SELECT * FROM analysis_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            )
+        return self._one(
+            "SELECT * FROM analysis_jobs WHERE book_id = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (book_id,),
+        )
+
+    @atomic
+    def mark_interrupted_jobs(self) -> list[str]:
+        """进程异常退出后的非终态任务标 interrupted；不自动恢复。"""
+        conn = self._connect()
+        try:
+            placeholders = ",".join("?" for _ in self.JOB_ACTIVE_STATES)
+            rows = conn.execute(
+                f"SELECT job_id FROM analysis_jobs WHERE state IN ({placeholders})",
+                self.JOB_ACTIVE_STATES,
+            ).fetchall()
+            job_ids = [row[0] for row in rows]
+            if job_ids:
+                conn.execute(
+                    "UPDATE analysis_jobs SET state = 'interrupted', "
+                    "error_code = 'process-interrupted', "
+                    "finished_at = datetime('now'), updated_at = datetime('now') "
+                    f"WHERE state IN ({placeholders})",
+                    self.JOB_ACTIVE_STATES,
+                )
+                self._commit(conn)
+            return job_ids
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("mark_interrupted_jobs", exc) from exc

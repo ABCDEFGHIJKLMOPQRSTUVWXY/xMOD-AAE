@@ -141,7 +141,7 @@ def test_v4_backfills_existing_results_and_is_idempotent(tmp_path):
     db_path = str(tmp_path / "v3.db")
     with mock.patch.object(migrations, "_migrate_v4", lambda conn: 3), mock.patch.object(
         migrations, "_migrate_v5", lambda conn: 4
-    ):
+    ), mock.patch.object(migrations, "_migrate_v6", lambda conn: 5):
         store = CharacterStore(db_path)
         store.init_db()
 

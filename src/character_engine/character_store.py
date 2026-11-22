@@ -109,8 +109,8 @@ class CharacterStore(TransactionalStorage):
         migrate(conn)
 
     def close(self):
-        """关闭所有线程上已建立的连接。"""
-        self._db.close_all()
+        """关闭当前线程的连接（共享库不能跨线程关）。"""
+        self._db.close_thread_connection()
 
     @atomic
     def save_characters(self, book_id: str, profiles: list[CharacterProfile]):

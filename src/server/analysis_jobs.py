@@ -1,148 +1,96 @@
 # -*- coding: utf-8 -*-
-"""角色分析后台任务（全量/局部重分析，可取消，SSE 进度）。
+"""角色分析后台任务：状态持久化、取消与中断恢复（P1-05）。
 
-镜像 GUI：CharacterAnalysisWorker / ReanalysisWorker（QThread）→ 线程内跑
-``AnalysisService.analyze_book / reanalyze_range``；完成回调复刻 GUI
-``_on_analysis_finished``/``_on_reanalysis_finished`` 的服务端等价物：
-    - assign_voice 跳过已有 voice_id 的角色（保留人工选择）；
-    - 无音色角色用 assign_voice 补齐（used_voices 去重，MiMo 生成音色描述）；
-    - upsert 画像 → 写 voice_map（结构化，含旁白）→ 刷新 characters_updated
-      与 chapters_changed 通知；同书播放会话作废（下次 /playback/load 重建）。
+状态机（落 analysis_jobs 表，内存只保留工作线程句柄）：
 
-事件（SSE，经 hub.publish）：
-    analysis_progress {bookId,current,total,message}
-    analysis_status   {state, ...}（running/done/failed/cancelled）
-    analysis_done     {bookId, kind, count}
-    characters_updated {bookId}
-    chapters_changed   {bookId}
+    queued -> running -> completed | partial | failed
+                      -> cancelling -> cancelled
+    queued/running/cancelling 遇到进程异常退出 -> interrupted（启动时标记，不自动重跑）
+
+不变式：
+
+1. **一个执行槽**：活动任务（queued/running/cancelling）期间再启动 → JobConflictError。
+2. **取消不是完成**：cancel 只把状态推进到 cancelling 并递增 cancel_seq；工作线程
+   真正退出后才落 cancelled 并释放槽。
+3. **不重复计费**：进程重启不会自动恢复中断任务，只标 interrupted，由用户显式继续。
+4. **事件带 job_id**：旧任务的迟到状态事件不会替换新任务的显示。
+
+发布动作走可注入的 publisher；P1-06 会用单块原子发布替换默认实现。
 """
 from __future__ import annotations
 
 import threading
 import traceback
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .deps import AppDeps
 
+ACTIVE_STATES = ("queued", "running", "cancelling")
+
+# 旧前端只认识这 5 个 state；新生命周期放在 phase 字段里，避免一次破坏两端。
+_LEGACY_STATE = {
+    "queued": "running",
+    "running": "running",
+    "cancelling": "running",
+    "completed": "done",
+    "partial": "done",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "interrupted": "interrupted",
+}
+
+
+class JobConflictError(RuntimeError):
+    """已有活动任务，拒绝启动新的分析。"""
+
+
+class JobCancelled(RuntimeError):
+    """发布方检测到取消，用于中止执行。"""
+
 
 @dataclass
 class AnalysisJob:
+    job_id: str
     kind: str  # "full" | "reanalyze"
     book_id: str
     segment_ids: list[str] = field(default_factory=list)
-    status: str = "running"  # running | done | failed | cancelled
+    state: str = "queued"
+    cancel_seq: int = 0
     current: int = 0
     total: int = 0
     message: str = ""
     error: str = ""
-    cancel_event: threading.Event = field(default_factory=threading.Event)
-    cancel_requested: bool = False
     result_count: int = 0
+    cancel_event: threading.Event = field(default_factory=threading.Event)
 
 
-class AnalysisJobManager:
-    """全局单任务管理器：一次只跑一个分析任务。"""
+class DefaultJobPublisher:
+    """默认发布方：跑分析服务并回填角色/音色。
 
-    def __init__(
-        self,
-        emit: Callable[[str, Any], None],
-        deps_provider: Callable[[], AppDeps],
-        service_factory: Callable[..., Any] | None = None,
-    ) -> None:
-        self._emit = emit
-        self._deps_provider = deps_provider
-        self._service_factory = service_factory  # 测试注入用
-        self._lock = threading.Lock()
-        self._job: AnalysisJob | None = None
+    P1-06 会把这里换成「单块原子发布」；在此之前它保持现有行为。
+    """
 
-    # ── 任务控制 ─────────────────────────────────────────────────
-    def start_full(self, book_id: str) -> AnalysisJob:
-        return self._start(AnalysisJob(kind="full", book_id=book_id))
+    def __init__(self, emit: Callable[[str, Any], None] | None = None) -> None:
+        self._emit = emit or (lambda event, data=None: None)
 
-    def start_reanalyze(self, book_id: str, segment_ids: list[str]) -> AnalysisJob:
-        return self._start(
-            AnalysisJob(kind="reanalyze", book_id=book_id, segment_ids=segment_ids)
-        )
-
-    def _start(self, job: AnalysisJob) -> AnalysisJob:
-        with self._lock:
-            if self._job is not None and self._job.status == "running":
-                raise RuntimeError("已有分析任务在运行")
-            self._job = job
-        self._emit(
-            "analysis_status",
-            {"state": "running", "kind": job.kind, "bookId": job.book_id},
-        )
-        threading.Thread(target=self._run, args=(job,), daemon=True).start()
-        return job
-
-    def cancel(self) -> None:
-        with self._lock:
-            job = self._job
-            if job is None or job.status != "running":
-                return
-            job.cancel_event.set()
-            job.cancel_requested = True
-            job.status = "cancelled"
-        self._emit(
-            "analysis_status",
-            {"state": "cancelled", "bookId": job.book_id, "kind": job.kind},
-        )
-
-    def status(self) -> dict:
-        with self._lock:
-            job = self._job
-        if job is None:
-            return {"state": "idle"}
-        return {
-            "state": job.status,
-            "kind": job.kind,
-            "bookId": job.book_id,
-            "segmentIds": list(job.segment_ids),
-            "current": job.current,
-            "total": job.total,
-            "message": job.message,
-            "error": job.error,
-            "resultCount": job.result_count,
-        }
-
-    # ── 后台执行 ─────────────────────────────────────────────────
-    def _run(self, job: AnalysisJob) -> None:
-        deps = self._deps_provider()
+    def run(self, job: AnalysisJob, deps: AppDeps, progress, cancel_check) -> int:
         from services.analysis_service import AnalysisService
-
         from storage.repository import AnalysisRepository
 
         repo = AnalysisRepository(deps.store.db_path)
         try:
-            if self._service_factory is not None:
-                service = self._service_factory(deps, repo)
-            else:
-                service = AnalysisService.build(
-                    deps.store, repo, deps.store.get_all_settings()
-                )
-
-            def progress(cur: int, total: int, message: str) -> None:
-                job.current = cur
-                job.total = total
-                job.message = message
-                self._emit(
-                    "analysis_progress",
-                    {
-                        "bookId": job.book_id,
-                        "current": cur,
-                        "total": total,
-                        "message": message,
-                    },
-                )
-
+            service = AnalysisService.build(
+                deps.store, repo, deps.store.get_all_settings()
+            )
             if job.kind == "full":
                 profiles, _segments = service.analyze_book(
                     job.book_id,
                     progress_cb=progress,
                     cancel_event=job.cancel_event,
                 )
+                result_count = len(profiles)
             else:
                 chunk_ids = service.reanalyze_range(
                     job.book_id,
@@ -151,51 +99,18 @@ class AnalysisJobManager:
                     cancel_event=job.cancel_event,
                 )
                 profiles = service.get_profiles(job.book_id)
-                job.result_count = len(chunk_ids)
+                result_count = len(chunk_ids)
 
-            if job.cancel_requested or job.cancel_event.is_set():
-                self._finish(job, "cancelled")
-                return
+            if cancel_check():
+                raise JobCancelled()
 
-            # 全量/局部完成共用同一回填：补音色、写 voice_map、推刷新事件
-            self._apply_analysis_results(job.book_id, profiles, deps)
-            job.result_count = max(job.result_count, len(profiles))
-            self._finish(job, "done", message=f"角色分析完成：{len(profiles)} 个角色")
-        except Exception as exc:  # noqa: BLE001
-            # 已请求取消：不因随后的失败覆盖 cancelled 状态
-            if job.cancel_requested or job.cancel_event.is_set():
-                self._finish(job, "cancelled")
-            else:
-                traceback.print_exc()
-                self._finish(job, "failed", error=str(exc))
+            self.apply_results(job.book_id, profiles, deps)
+            return max(result_count, len(profiles))
         finally:
-            try:
-                repo.close()
-            except Exception:
-                pass
+            repo.close()
 
-    def _finish(
-        self,
-        job: AnalysisJob,
-        status: str,
-        message: str = "",
-        error: str = "",
-    ) -> None:
-        job.status = status
-        job.message = message or job.message
-        job.error = error
-        self._emit(
-            "analysis_status",
-            {"state": status, "bookId": job.book_id, "kind": job.kind,
-             "error": error or None},
-        )
-        if status == "done":
-            self._emit("analysis_done", {"bookId": job.book_id, "kind": job.kind})
-
-    # ── 完成回填（镜像 GUI _on_analysis_finished / reanalysis）────
-    def _apply_analysis_results(
-        self, book_id: str, profiles, deps: AppDeps
-    ) -> None:
+    # ── 完成回填（镜像 GUI _on_analysis_finished / reanalysis）──────
+    def apply_results(self, book_id: str, profiles, deps: AppDeps) -> None:
         from character_engine.voice_mapper import assign_voice
 
         store = deps.store
@@ -205,35 +120,34 @@ class AnalysisJobManager:
         new_voice_meta: dict[str, dict] = {}
 
         # 跳过已配音角色（保留人工选择），已用音色先占位防重复
-        for p in profiles:
-            if p.voice_id:
-                used_voices.add(p.voice_id)
+        for profile in profiles:
+            if profile.voice_id:
+                used_voices.add(profile.voice_id)
 
-        for p in profiles:
-            if p.voice_id:
+        for profile in profiles:
+            if profile.voice_id:
                 continue
             _driver, voice_id, voice_params = assign_voice(
-                p,
+                profile,
                 current_driver.get_voices(),
                 used_voices,
                 driver_id=current_driver.id,
             )
-            p.voice_id = voice_id
+            profile.voice_id = voice_id
             used_voices.add(voice_id)
-            new_voice_meta[p.name] = {
+            new_voice_meta[profile.name] = {
                 "driver": _driver,
                 "voice_id": voice_id,
                 "voice_params": voice_params,
             }
 
-        for p in profiles:
-            store.upsert_character_profile(book_id, p)
+        for profile in profiles:
+            store.upsert_character_profile(book_id, profile)
         for name, meta in new_voice_meta.items():
             store.update_character_voice(
                 book_id, name, meta["voice_id"], meta["driver"], meta["voice_params"]
             )
 
-        # 结构化 voice_map（含旁白；角色取 characters 行现况）
         from .reader_service import _load_narrator_default
 
         narrator_driver, narrator_voice, narrator_params = _load_narrator_default(
@@ -257,7 +171,6 @@ class AnalysisJobManager:
                 }
         store.save_voice_map(book_id, structured)
 
-        # 通知 + 同书播放会话作废
         self._emit("characters_updated", {"bookId": book_id})
         self._emit("chapters_changed", {"bookId": book_id})
         session = deps.playback
@@ -267,6 +180,301 @@ class AnalysisJobManager:
                 session.book_id = ""
                 session.chunks = []
                 session.chapter_index = 0
+
+
+class AnalysisJobManager:
+    """全局单任务管理器：状态在库里，线程句柄在内存。"""
+
+    def __init__(
+        self,
+        emit: Callable[[str, Any], None],
+        deps_provider: Callable[[], AppDeps],
+        service_factory: Callable[..., Any] | None = None,
+        publisher: Any = None,
+        repo_factory: Callable[[str], Any] | None = None,
+        recover: bool = True,
+    ) -> None:
+        self._emit = emit
+        self._deps_provider = deps_provider
+        self._service_factory = service_factory
+        self._publisher = publisher or DefaultJobPublisher(emit)
+        self._repo_factory = repo_factory
+        self._lock = threading.Lock()
+        self._job: AnalysisJob | None = None
+        self._thread: threading.Thread | None = None
+        if recover:
+            try:
+                self.recover_interrupted()
+            except Exception:
+                traceback.print_exc()
+
+    # ── 基础设施 ─────────────────────────────────────────────────
+    def _repo(self):
+        if self._repo_factory is not None:
+            return self._repo_factory()
+        from storage.repository import AnalysisRepository
+
+        deps = self._deps_provider()
+        return AnalysisRepository(deps.store.db_path)
+
+    def recover_interrupted(self) -> list[str]:
+        """启动时把非终态任务标 interrupted；不自动重跑（可能再次计费）。"""
+        repo = self._repo()
+        try:
+            job_ids = repo.mark_interrupted_jobs()
+        finally:
+            repo.close()
+        return job_ids
+
+    # ── 任务控制 ─────────────────────────────────────────────────
+    def start_full(self, book_id: str) -> AnalysisJob:
+        return self._start("full", book_id, [])
+
+    def start_reanalyze(self, book_id: str, segment_ids: list[str]) -> AnalysisJob:
+        return self._start("reanalyze", book_id, list(segment_ids))
+
+    def _start(self, kind: str, book_id: str, segment_ids: list[str]) -> AnalysisJob:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                raise JobConflictError("已有分析任务在运行")
+            if self._job is not None and self._job.state in ACTIVE_STATES:
+                raise JobConflictError("已有分析任务在运行")
+
+        repo = self._repo()
+        try:
+            active = repo.get_active_job()
+            if active is not None:
+                # 进程内没有活线程却还有活动行：那是上一次进程崩溃/测试残留，
+                # 标 interrupted 后允许启动新任务（不会自动重跑旧任务）。
+                repo.mark_interrupted_jobs()
+                active = repo.get_active_job()
+            if active is not None:
+                raise JobConflictError(f"已有分析任务在运行：{active['job_id']}")
+            identity = repo.ensure_book_identity(book_id)
+            job_id = uuid.uuid4().hex
+            repo.create_job(
+                job_id,
+                book_id,
+                identity["revision_id"],
+                identity["chunk_plan_id"],
+                kind=kind,
+                segment_ids=segment_ids,
+                manual_revision=repo.get_manual_revision(book_id),
+            )
+        finally:
+            repo.close()
+
+        job = AnalysisJob(
+            job_id=job_id,
+            kind=kind,
+            book_id=book_id,
+            segment_ids=list(segment_ids),
+        )
+        thread = threading.Thread(target=self._run, args=(job,), daemon=True)
+        with self._lock:
+            self._job = job
+            self._thread = thread
+        self._emit_status(job)
+        thread.start()
+        return job
+
+    def cancel(self) -> dict:
+        """请求取消：只进 cancelling；线程退出才落 cancelled。"""
+        repo = self._repo()
+        try:
+            active = repo.get_active_job()
+            if active is None:
+                return self.status()
+            job_id = active["job_id"]
+            seq = repo.request_job_cancel(job_id)
+        finally:
+            repo.close()
+        if not seq:
+            return self.status()
+        with self._lock:
+            job = self._job
+            if job is not None and job.job_id == job_id:
+                job.cancel_seq = seq
+                job.state = "cancelling"
+                job.cancel_event.set()
+        self._emit(
+            "analysis_status",
+            {
+                "state": "running",
+                "phase": "cancelling",
+                "cancelling": True,
+                "jobId": job_id,
+                "bookId": active["book_id"],
+                "kind": active["kind"],
+            },
+        )
+        return self.status()
+
+    def wait_for_idle(self, timeout: float = 10.0) -> bool:
+        """等工作线程退出（测试与优雅关停用）。"""
+        with self._lock:
+            thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout)
+        return not thread.is_alive()
+
+    def status(self) -> dict:
+        repo = self._repo()
+        try:
+            row = repo.get_latest_job()
+        finally:
+            repo.close()
+        if row is None:
+            return {"state": "idle"}
+        return self._job_payload(row)
+
+    # ── 状态输出 ─────────────────────────────────────────────────
+    @staticmethod
+    def _job_payload(row: dict) -> dict:
+        import json
+
+        state = row["state"]
+        payload = {
+            "state": _LEGACY_STATE.get(state, "failed"),
+            "phase": state,
+            "jobId": row["job_id"],
+            "kind": row["kind"],
+            "bookId": row["book_id"],
+            "segmentIds": json.loads(row.get("segment_ids_json") or "[]"),
+            "current": row.get("current") or 0,
+            "total": row.get("total") or 0,
+            "message": row.get("message") or "",
+            "error": row.get("error_message") or None,
+            "resultCount": row.get("result_count") or 0,
+            "cancelSeq": row.get("cancel_seq") or 0,
+        }
+        if state == "cancelling":
+            payload["cancelling"] = True
+        if state == "interrupted":
+            payload["interrupted"] = True
+        return payload
+
+    def _emit_status(self, job: AnalysisJob, state: str | None = None) -> None:
+        payload = {
+            "state": _LEGACY_STATE.get(state or job.state, "failed"),
+            "phase": state or job.state,
+            "jobId": job.job_id,
+            "kind": job.kind,
+            "bookId": job.book_id,
+            "current": job.current,
+            "total": job.total,
+            "message": job.message,
+            "error": job.error or None,
+            "resultCount": job.result_count,
+        }
+        self._emit("analysis_status", payload)
+
+    # ── 后台执行 ─────────────────────────────────────────────────
+    def cancel_check(self, job: AnalysisJob) -> bool:
+        """取消判据：内存事件 + 库里的取消序号（防跨进程/重启后失效）。"""
+        if job.cancel_event.is_set():
+            return True
+        repo = self._repo()
+        try:
+            return repo.get_job_cancel_seq(job.job_id) > job.cancel_seq
+        finally:
+            repo.close()
+
+    def _progress(self, job: AnalysisJob, current: int, total: int, message: str) -> None:
+        job.current = current
+        job.total = total
+        job.message = message
+        repo = self._repo()
+        try:
+            repo.update_job_progress(
+                job.job_id, current=current, total=total, message=message
+            )
+        finally:
+            repo.close()
+        self._emit(
+            "analysis_progress",
+            {
+                "jobId": job.job_id,
+                "bookId": job.book_id,
+                "current": current,
+                "total": total,
+                "message": message,
+            },
+        )
+
+    def _run(self, job: AnalysisJob) -> None:
+        deps = self._deps_provider()
+        repo = self._repo()
+        try:
+            repo.update_job_state(job.job_id, "running")
+        finally:
+            repo.close()
+        job.state = "running"
+        self._emit_status(job)
+
+        try:
+            result_count = self._publisher.run(
+                job=job,
+                deps=deps,
+                progress=lambda cur, total, message: self._progress(
+                    job, cur, total, message
+                ),
+                cancel_check=lambda: self.cancel_check(job),
+            )
+            job.result_count = int(result_count or 0)
+            if self.cancel_check(job):
+                self._finish(job, "cancelled")
+            else:
+                self._finish(
+                    job, "completed", message=f"角色分析完成：{job.result_count} 个角色"
+                )
+        except JobCancelled:
+            self._finish(job, "cancelled")
+        except Exception as exc:  # noqa: BLE001
+            if self.cancel_check(job):
+                # 已请求取消：不因随后的失败覆盖 cancelled
+                self._finish(job, "cancelled")
+            else:
+                traceback.print_exc()
+                self._finish(job, "failed", error=str(exc))
+        finally:
+            with self._lock:
+                if self._thread is threading.current_thread():
+                    self._thread = None
+
+    def _finish(self, job: AnalysisJob, state: str, message: str = "", error: str = "") -> None:
+        job.state = state
+        job.message = message or job.message
+        job.error = error
+        repo = self._repo()
+        try:
+            repo.update_job_state(
+                job.job_id,
+                state,
+                error_message=error or None,
+                finished=True,
+            )
+            repo.update_job_progress(
+                job.job_id,
+                current=job.current,
+                total=job.total,
+                message=job.message,
+                result_count=job.result_count,
+            )
+        finally:
+            repo.close()
+        self._emit_status(job, state)
+        if state in ("completed", "partial"):
+            self._emit(
+                "analysis_done",
+                {
+                    "jobId": job.job_id,
+                    "bookId": job.book_id,
+                    "kind": job.kind,
+                    "count": job.result_count,
+                },
+            )
 
 
 _manager: AnalysisJobManager | None = None
@@ -284,8 +492,6 @@ def get_manager() -> AnalysisJobManager:
 
 
 def reset_manager() -> None:
-    """测试用：清空单例任务管理器。"""
+    """测试用：清空单例任务管理器（不取消正在执行的任务线程）。"""
     global _manager
-    if _manager is not None:
-        _manager.cancel()
     _manager = None

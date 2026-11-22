@@ -409,9 +409,11 @@ def test_analysis_cancel_does_not_apply(env):
         client.post("/api/analysis/start", json={"bookId": BOOK_ID})
         time.sleep(0.03)
         cancel = client.post("/api/analysis/cancel").json()
-        assert cancel["state"] == "cancelled"
+        assert cancel["phase"] == "cancelling", "取消只进 cancelling，不是终态"
+        assert cancel["state"] == "running"
         st = _poll_status(client, {"cancelled"})
         assert st["state"] == "cancelled"
+        assert st["phase"] == "cancelled"
 
         chars = client.get(f"/api/books/{BOOK_ID}/characters").json()
         assert not any(c["name"] == "测试角色" for c in chars), "取消后不得回填角色"

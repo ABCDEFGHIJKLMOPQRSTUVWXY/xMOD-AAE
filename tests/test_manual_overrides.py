@@ -106,7 +106,9 @@ def test_legacy_manual_attributions_are_migrated(tmp_path):
     from unittest import mock
 
     db_path = str(tmp_path / "v4.db")
-    with mock.patch.object(migrations, "_migrate_v5", lambda conn: 4):
+    with mock.patch.object(migrations, "_migrate_v5", lambda conn: 4), mock.patch.object(
+        migrations, "_migrate_v6", lambda conn: 5
+    ):
         store = CharacterStore(db_path)
         store.init_db()
     repo = AnalysisRepository(db_path)

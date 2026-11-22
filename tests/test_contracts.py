@@ -76,7 +76,10 @@ def test_chapter_view_fixture_matches_frontend_type():
 
 
 def test_analysis_job_fixture_matches_frontend_type():
-    assert set(_fixture("analysis_job.v1.json")) == _ts_fields("AnalysisStatus")
+    fixture = _fixture("analysis_job.v1.json")
+    fields = _ts_fields("AnalysisStatus")
+    assert set(fixture) <= fields, f"fixture 出现前端类型里没有的字段：{set(fixture) - fields}"
+    assert {"state", "phase", "jobId", "resultCount"} <= set(fixture)
 
 
 def test_playback_instruction_declares_all_four_identifiers():

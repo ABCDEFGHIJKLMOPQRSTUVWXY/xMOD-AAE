@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..analysis_jobs import get_manager
+from ..analysis_jobs import JobConflictError, get_manager
 from ..auth import require_token
 
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
@@ -28,11 +28,14 @@ class ReanalyzeBody(BaseModel):
 @router.post("/start", dependencies=[Depends(require_token)])
 async def start_analysis(body: StartBody):
     manager = get_manager()
-    if manager.status()["state"] == "running":
-        raise HTTPException(status_code=409, detail="已有分析任务在运行")
-    job = manager.start_full(body.bookId)
+    try:
+        job = manager.start_full(body.bookId)
+    except JobConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
-        "state": job.status,
+        "state": "running",
+        "phase": job.state,
+        "jobId": job.job_id,
         "kind": job.kind,
         "bookId": job.book_id,
     }
@@ -41,15 +44,18 @@ async def start_analysis(body: StartBody):
 @router.post("/reanalyze", dependencies=[Depends(require_token)])
 async def reanalyze(body: ReanalyzeBody):
     manager = get_manager()
-    if manager.status()["state"] == "running":
-        raise HTTPException(status_code=409, detail="已有分析任务在运行")
     if not body.segmentIds:
         raise HTTPException(status_code=400, detail="segmentIds 不能为空")
-    job = manager.start_reanalyze(body.bookId, body.segmentIds)
+    try:
+        job = manager.start_reanalyze(body.bookId, body.segmentIds)
+    except JobConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
-        "state": job.status,
+        "state": "running",
+        "phase": job.state,
+        "jobId": job.job_id,
         "kind": job.kind,
-        "bookId": job.book_id,
+        "bookId": body.bookId,
         "segmentIds": body.segmentIds,
     }
 
