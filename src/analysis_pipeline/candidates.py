@@ -60,6 +60,9 @@ class PreparedChunk:
     resolution_context: Any = None
     chunk: Any = None
     context: Any = None
+    analyzer_version: str = ""
+    manual_revision: int = 0
+    outcome: Any = None
 
     @property
     def publishable(self) -> bool:

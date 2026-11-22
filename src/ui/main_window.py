@@ -732,22 +732,31 @@ class MainWindow(QMainWindow):
         if choice is None:
             return
 
+        # 人工覆盖统一走服务（P1-04/P1-07）：写覆盖行 + 递增人工修订号，
+        # 这样在途分析会因为输入指纹变化而作废，清除也能恢复 AI 的原值。
+        from services.manual_overrides import ManualOverrideError, ManualOverrideService
+
+        service = ManualOverrideService(repo)
         mode, value = choice
-        if mode == "clear":
-            repo.update_segment_attribution(row["id"], None, source="manual")
-            self._status_label.setText("已清除该对白的角色")
-        elif mode == "character":
-            repo.update_segment_attribution(row["id"], int(value), source="manual")
-            self._status_label.setText("已指定角色（后续分析将保持此归属）")
-        elif mode == "new":
-            name = str(value).strip()
-            if not name:
-                return
-            cid = repo.get_or_create_character(
-                self._current_book_id, name, canonical_name=name
-            )
-            repo.update_segment_attribution(row["id"], cid, source="manual")
-            self._status_label.setText(f"已新建角色并指定：{name}")
+        try:
+            if mode == "clear":
+                service.clear_speaker(self._current_book_id, segment_id)
+                self._status_label.setText("已清除该对白的角色")
+            elif mode == "character":
+                service.set_speaker(self._current_book_id, segment_id, int(value))
+                self._status_label.setText("已指定角色（后续分析将保持此归属）")
+            elif mode == "new":
+                name = str(value).strip()
+                if not name:
+                    return
+                cid = repo.get_or_create_character(
+                    self._current_book_id, name, canonical_name=name
+                )
+                service.set_speaker(self._current_book_id, segment_id, cid)
+                self._status_label.setText(f"已新建角色并指定：{name}")
+        except ManualOverrideError as exc:
+            self._status_label.setText(str(exc))
+            return
 
         characters = self._store.get_characters(self._current_book_id)
         self._character_panel.set_characters(characters)

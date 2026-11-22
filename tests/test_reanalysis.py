@@ -204,19 +204,25 @@ def test_reanalyze_llm_failure_does_not_blank_attribution(env, monkeypatch):
     assert after == before, "LLM 失败的重分析不得清空既有归属"
 
 
-def test_reanalyze_clean_old_history_and_results(env, monkeypatch):
+def test_reanalyze_appends_result_and_refreshes_projection(env, monkeypatch):
     store, repo, service, book_id = env
     service.analyze_book(book_id)
     target = _seg_text(repo, book_id, "那就算了。")
     seg_id = f"ch{target['chapter_index']}:p{target['para_index']}:s{target['span_index']}"
     reanalyzed = service.reanalyze_range(book_id, segment_ids=[seg_id])
     chunk_id = reanalyzed[0]
-    # 旧结果与处理历史被清理后重新写入（同一 chunk 仅一条结果）
+
+    # P1-07：结果按版本追加（历史保留），读取只认最新一条
     results = repo._rows(
-        "SELECT * FROM analysis_results WHERE book_id = ? AND chunk_id = ?",
+        "SELECT * FROM analysis_results WHERE book_id = ? AND chunk_id = ? "
+        "ORDER BY id",
         (book_id, chunk_id),
     )
-    assert len(results) == 1
+    assert len(results) >= 2, "重分析必须保留旧结果，而不是先清后写"
+    latest = repo.get_analysis_result(book_id, chunk_id)
+    assert latest["id"] == results[-1]["id"]
+
+    # 处理历史是「本轮运行日志」，重分析后仍是完整三个阶段
     stages = repo.get_processing_history(book_id, chunk_id)
     assert {s["stage"] for s in stages} >= {"analyze", "resolve", "validate"}
     assert all(s["status"] == "done" for s in stages)

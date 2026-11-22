@@ -257,12 +257,18 @@ def test_issues_recorded_in_pipeline_history(tmp_path, monkeypatch):
         chunk_target_size=200, chunk_min_size=100, chunk_max_size=400,
     )
     service.analyze_book(book_id)
-    chunks = repo.get_processed_chunks(book_id, status="")
-    assert chunks, "应有已分析 chunk"
-    for chunk_id in chunks:
-        result = repo.get_analysis_result(book_id, chunk_id)
-        assert result["status"] == "failed"
-        history = repo.get_processing_history(book_id, chunk_id)
-        validate_stages = [h for h in history if h["stage"] == "validate"]
-        assert validate_stages
-        assert any(h["status"] == "failed" for h in validate_stages)
+
+    # P1-06 之后：校验失败的候选只留 attempt 与阶段记录，不进有效结果投影
+    attempts = repo.list_attempts(book_id)
+    assert attempts, "失败的候选也必须留档"
+    assert all(a["verdict"] == "failed" for a in attempts)
+    assert repo.list_effective(
+        book_id,
+        repo.get_book_identity(book_id)["current_revision_id"],
+        repo.get_book_identity(book_id)["current_chunk_plan_id"],
+    ) == [], "failed 不能成为有效结果"
+
+    history = repo.get_processing_history(book_id, attempts[0]["chunk_id"])
+    validate_stages = [h for h in history if h["stage"] == "validate"]
+    assert validate_stages
+    assert any(h["status"] == "failed" for h in validate_stages)

@@ -674,8 +674,10 @@ class AnalysisRepository(TransactionalStorage):
             raise RepositoryWriteError("save_analysis_result", exc) from exc
 
     def get_analysis_result(self, book_id: str, chunk_id: str) -> dict | None:
+        """取该块最新一次结果（历史按版本追加，读取只认最新）。"""
         return self._one(
-            "SELECT * FROM analysis_results WHERE book_id = ? AND chunk_id = ?",
+            "SELECT * FROM analysis_results WHERE book_id = ? AND chunk_id = ? "
+            "ORDER BY id DESC LIMIT 1",
             (book_id, chunk_id),
         )
 

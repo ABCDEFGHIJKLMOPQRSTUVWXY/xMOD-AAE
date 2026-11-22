@@ -84,11 +84,20 @@ class DefaultJobPublisher:
             service = AnalysisService.build(
                 deps.store, repo, deps.store.get_all_settings()
             )
+            identity = repo.get_book_identity(job.book_id) or {}
+            job_context = {
+                "job_id": job.job_id,
+                "cancel_seq": job.cancel_seq,
+                "manual_revision": repo.get_manual_revision(job.book_id),
+                "revision_id": identity.get("current_revision_id"),
+                "chunk_plan_id": identity.get("current_chunk_plan_id"),
+            }
             if job.kind == "full":
                 profiles, _segments = service.analyze_book(
                     job.book_id,
                     progress_cb=progress,
                     cancel_event=job.cancel_event,
+                    job_context=job_context,
                 )
                 result_count = len(profiles)
             else:
@@ -97,6 +106,7 @@ class DefaultJobPublisher:
                     segment_ids=job.segment_ids,
                     progress_cb=progress,
                     cancel_event=job.cancel_event,
+                    job_context=job_context,
                 )
                 profiles = service.get_profiles(job.book_id)
                 result_count = len(chunk_ids)

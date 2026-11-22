@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, replace
 
 from analysis_pipeline import scene_detector
-from analysis_pipeline.analyzer import Analyzer
+from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, Analyzer
 from analysis_pipeline.candidates import (
     PreparedChunk,
     ResolutionPreview,
@@ -232,6 +232,8 @@ class AnalysisPipeline:
             resolution_context=res_ctx,
             chunk=chunk,
             context=context,
+            analyzer_version=f"{ANALYZER_VERSION}/{PROMPT_VERSION}",
+            manual_revision=self.repo.get_manual_revision(book_id),
         )
 
         validation = Validator(
@@ -254,23 +256,32 @@ class AnalysisPipeline:
         )
         return prepared
 
-    def publish_chunk(
-        self, prepared: PreparedChunk, version_id: int | None = None
-    ) -> AnalysisResult:
-        """把候选落库（P1-06 会把这一步收敛成仓储的单块发布接口）。"""
+    def _apply_writes(
+        self,
+        prepared: PreparedChunk,
+        version_id: int | None = None,
+        safe_projection: bool = False,
+    ) -> None:
+        """事务内的业务写入（由 storage.publishing.publish_prepared 调用）。
+
+        这里不能自己提交；失败由外层事务整体回滚。清派生行也从「分析前」挪到了
+        这里——失败不会再把上一次成功的结果抹掉（P1-07）。
+        """
         book_id = prepared.book_id
         chunk = prepared.chunk
         result = prepared.candidate
 
-        for stage in prepared.stages:
-            handle = self.repo.start_stage(book_id, prepared.chunk_id, stage.stage)
-            self.repo.finish_stage(handle, stage.status, stage.error_message)
+        # 本 chunk 的派生行：先清后写，同一个事务。
+        # analysis_results 不清：它是按版本追加的历史，读取走「最新一条」（P1-07）。
+        self.repo.clear_scene_characters_for_range(
+            book_id, chunk.global_start, chunk.global_end
+        )
+        self.repo.clear_scenes_for_range(book_id, chunk.global_start, chunk.global_end)
+        self.repo.clear_narrative_state(book_id, prepared.chunk_id)
 
         for scene in prepared.scenes:
             scene.scene_id = self.repo.save_scene(scene)
             if scene.scene_id is not None:
-                # §12 Scene.characters：LLM 给出的在场角色落库，
-                # 并在本 chunk 归属完成后回填 character_id。
                 self.repo.replace_scene_characters(
                     scene.scene_id, list(scene.characters or [])
                 )
@@ -283,9 +294,11 @@ class AnalysisPipeline:
             seg_row = self.repo.resolve_segment(book_id, preview.segment_id)
             if seg_row is None:
                 continue
+            if (seg_row.get("speaker_source") or "") == "manual":
+                # 人工修正永远赢：事务里再确认一次，迟到的模型结果不覆盖
+                continue
             cid = preview.character_id
-            if cid is None:
-                # 正式角色 ID 在这里才分配
+            if cid is None and preview.needs_creation and not safe_projection:
                 cid, _canonical = resolver.resolve(
                     preview.speaker_name,
                     result.new_characters,
@@ -299,8 +312,6 @@ class AnalysisPipeline:
                 )
                 if scene_row is not None:
                     scene_id_for_chunk = scene_row["id"]
-            # cid 为 None 时也写：本 chunk 的结论是「无法归属」，
-            # 必须覆盖该段上一轮的旧值，否则会残留错误的说话人。
             self.repo.update_segment_attribution(
                 seg_row["id"], cid, scene_id_for_chunk
             )
@@ -319,26 +330,66 @@ class AnalysisPipeline:
         )
 
         state_manager = StateManager(self.repo, book_id)
-        state_manager.apply_result_to_kb(chunk, result)
+        if not safe_projection:
+            # low_confidence 不把不确定的关系/记忆提升为确定知识
+            state_manager.apply_result_to_kb(chunk, result)
         new_state = state_manager.update(chunk, prepared.context, result)
         state_manager.persist(prepared.chunk_id, new_state)
 
-        return result
+    def publish_chunk(self, prepared: PreparedChunk, version_id: int | None = None, baseline=None):
+        """单块原子发布（P1-06）：一个事务，基线在事务内复核。"""
+        from storage.publishing import PublishBaseline, publish_prepared
+
+        if baseline is None:
+            baseline = PublishBaseline(
+                manual_revision=self.repo.get_manual_revision(prepared.book_id)
+            )
+        prepared.manual_revision = baseline.manual_revision or 0
+        outcome = publish_prepared(
+            self.repo,
+            prepared,
+            lambda target, safe_projection: self._apply_writes(
+                target, version_id, safe_projection
+            ),
+            baseline,
+        )
+        prepared.outcome = outcome
+        return outcome
 
     def run_chunk(
         self,
         chunk: AnalysisChunk,
         context,
         version_id: int | None = None,
+        job_context: dict | None = None,
     ) -> AnalysisResult:
-        """compute + publish：先算候选（零写入），再落库。"""
+        """compute + publish：先算候选（零写入），再单事务发布。
+
+        job_context 带 job_id / cancel_seq / manual_revision 等基线：基线在提交
+        前复核，取消已确认或人工改过就不发布（抛 PublishStale，由调用方停下）。
+        """
+        from storage.publishing import PublishBaseline, PublishStale
+
         try:
             prepared = self.compute_chunk(chunk, context)
         except Exception as exc:
             handle = self.repo.start_stage(chunk.book_id, chunk.chunk_id, "analyze")
             self.repo.finish_stage(handle, "failed", str(exc))
             raise
-        return self.publish_chunk(prepared, version_id)
+
+        baseline = None
+        if job_context:
+            baseline = PublishBaseline(
+                job_id=job_context.get("job_id"),
+                cancel_seq=int(job_context.get("cancel_seq") or 0),
+                manual_revision=job_context.get("manual_revision"),
+                revision_id=job_context.get("revision_id"),
+                chunk_plan_id=job_context.get("chunk_plan_id"),
+            )
+        outcome = self.publish_chunk(prepared, version_id=version_id, baseline=baseline)
+        if outcome.stale:
+            raise PublishStale(outcome.reason, prepared.chunk_id)
+        return prepared.candidate
 
     def _build_resolution_context(
         self, chunk: AnalysisChunk, context

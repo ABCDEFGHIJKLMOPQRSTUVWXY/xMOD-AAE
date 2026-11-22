@@ -167,6 +167,7 @@ class AnalysisService:
         cancel_event=None,
         version_id: int | None = None,
         force: bool = False,
+        job_context: dict | None = None,
     ) -> tuple[list[CharacterProfile], list]:
         """全量分析：逐 chunk 顺序执行，可中断、断点续跑。
 
@@ -232,7 +233,9 @@ class AnalysisService:
                     total,
                     f"正在分析第 {chunk.chapter_index + 1} 章附近（chunk {idx + 1}/{total}）...",
                 )
-            self.pipeline.run_chunk(chunk, context, version_id=version_id)
+            self.pipeline.run_chunk(
+                chunk, context, version_id=version_id, job_context=job_context
+            )
             done_count += 1
             memory_manager.after_chunk(
                 chunk.sequence,
@@ -307,6 +310,7 @@ class AnalysisService:
         cancel_event=None,
         version_id: int | None = None,
         max_propagate_after: int = _DEFAULT_MAX_PROPAGATE,
+        job_context: dict | None = None,
     ) -> list[str]:
         """局部重新分析（参考文档 §25）：定位受影响 chunk → 重建 context
         （前后文 + 人物 + Scene + Narrative State）→ 重跑 → 更新 KB。
@@ -362,7 +366,8 @@ class AnalysisService:
                 continue
             if cancel_event is not None and cancel_event.is_set():
                 break
-            self._clear_chunk_results(book_id, chunk)
+            # P1-07：不再「先清结果再计算」。清派生行与写新结果在发布事务里成对完成，
+            # 于是模型失败/取消时上一次成功的结果仍然可读。
 
             state = self._load_narrative_state_before(book_id, chunk)
             active_scene = self._load_active_scene_by_state(book_id, state)
@@ -383,7 +388,9 @@ class AnalysisService:
                     len(chunks),
                     f"正在重新分析 chunk {idx + 1}/{len(chunks)}...",
                 )
-            self.pipeline.run_chunk(chunk, context, version_id=version_id)
+            self.pipeline.run_chunk(
+                chunk, context, version_id=version_id, job_context=job_context
+            )
             memory_manager.after_chunk(
                 chunk.sequence,
                 memory.active_ids() + state.active_characters,
@@ -421,24 +428,6 @@ class AnalysisService:
             if earliest <= chunk.sequence < limit:
                 targets.add(chunk.chunk_id)
         return targets
-
-    def _clear_chunk_results(self, book_id: str, chunk):
-        """清空目标 chunk 的旧结果（分析结果/处理历史/场景/状态）。
-
-        注意：**不清 segments 归属**。归属的新值与旧值都由 ``run_chunk`` 的
-        resolve 阶段管理——它在 LLM 与解析全部成功后才回收本轮未再归属的旧值。
-        若在这里提前清空，LLM 中途失败（超时/断网/用户中止）就会把上一次成功
-        的归属永久抹掉且无法恢复（曾导致 895 条对白中 554 条空白）。
-        """
-        self.repo.clear_analysis_result(book_id, chunk.chunk_id)
-        self.repo.clear_processing_history(book_id, chunk.chunk_id)
-        self.repo.clear_narrative_state(book_id, chunk.chunk_id)
-        self.repo.clear_scene_characters_for_range(
-            book_id, chunk.global_start, chunk.global_end
-        )
-        self.repo.clear_scenes_for_range(
-            book_id, chunk.global_start, chunk.global_end
-        )
 
     def _load_narrative_state_before(
         self, book_id: str, chunk
