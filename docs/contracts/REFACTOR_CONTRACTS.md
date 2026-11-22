@@ -62,6 +62,14 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 4. **三类标识不混用**（`text_processor/coordinates.py`）：`SegmentRef`（修订内文本坐标）、`AnalysisChunkRef`（切块计划内文本区间）、`AudioChunkRef`（缓存键，**不是**文本坐标）。
 5. **码点 ↔ UTF-16 只有两处实现**：后端 `coordinates.py`、前端 `web/src/reader/model.ts`；两侧都用 `docs/contracts/fixtures/coordinates.v1.json` 对拍（pytest 与 vitest 各一次）。交给 DOM 前必须 `codePointToUtf16`，反向用 `utf16ToCodePoint`（落在代理对中间时向下取整到整字符）。
 
+### 2.1 修订与人工数据映射（P2-02）
+
+- **规范修订 ID 是确定性的**：`canonical:{parser_version}:{book_id}:{规范文本指纹前 16 位}`。同一解析器 + 同一规范文本重复导入命中同一修订，不重建；解析器版本变化即得到新修订。
+- **结构按修订隔离**：`revision_chapters` / `revision_paragraphs` / `revision_segments` 存规范文本的码点区间；legacy 修订仍是 `chapters`/`segments` 的现状快照，二者互不改写。`books.current_revision_id` 在 P2-02 阶段仍指向 legacy，切换是 P2-03 的显式动作。
+- **映射规则**：先按 `(chapter_index, para_index, span_index)` + 文本相等判 exact；再按同段同文本判 mapped；同章同文本**不**自动映射（章内重复对白会出现多候选）。任何多候选、无候选、已被占用都写 `revision_mapping_pending`（kind = segment / override / progress），不按文本哈希合并。
+- **人工数据只读**：`manual_overrides` 行不删不改；映射结论写 `manual_override_bindings(book_id, target_kind, target_id, revision_id, chapter/para/span, resolution)`，resolution 取 `exact` / `mapped` / `pending`。阅读进度写 `revision_progress`（源位置保留在 `source_position`，章内 chunk 号只保留不等价）。
+- **查询入口**：`repository.list_revision_pending(book_id, revision_id?)`、`list_override_bindings(book_id, revision_id)`、`list_revision_chapters`、`get_revision_chapter`。HTTP 暴露随 P3-01/P4 的端点一起接。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：
@@ -156,6 +164,7 @@ queued → running → completed
 | `unauthorized` | 401 | 缺少/错误 token | 否 |
 | `not_found` | 404 | 书/章节/角色不存在 | 否 |
 | `conflict` | 409 | 已有任务在跑、修订已过期（stale） | 视情况 |
+| `contract_mismatch` | 409 | 客户端自报契约版本与服务端不兼容（见 §11） | 否 |
 | `provider_unavailable` | 502 | LLM/TTS 上游失败 | 是 |
 | `provider_timeout` | 504 | 上游超时 | 是 |
 | `internal` | 500 | 未分类 | 是 |
@@ -183,7 +192,7 @@ queued → running → completed
 |---|---|---|
 | P0（本文） | 冻结旧坐标与 `segment_id` 语义；新增字段只增不改 | 本文明细与 fixtures 入库 |
 | P1-02 | 登记 legacy immutable revision/plan，旧行归属到「legacy 修订」 | 旧库升级后仍能读、能重分析 |
-| P3-01 | 冻结 HTTP/SSE 契约：字段、错误、状态、版本；前端类型从同一来源生成或自动校验 | 破坏性变更必须拒绝旧客户端 |
+| P3-01 | 冻结 HTTP/SSE 契约：字段、错误、状态、版本；前端类型从同一来源生成或自动校验 | **已完成**：见 §11；破坏性变更由版本守卫拒绝旧客户端 |
 | P4 | Web 页面按本文 + fixtures 开发，不再需要读后端源码 | 页面可用 fixture 独立开发 |
 | P5 | 退役 Qt 与旧契约适配层 | 唯一正式版本为 Web |
 
@@ -196,7 +205,10 @@ queued → running → completed
 | `chapter_view.v1.json` | 章节视图（段落 + 段内坐标 + chunk 音色） | 是：与 `ReaderService.build_chapter_view` 输出字段集一致 |
 | `analysis_job.v1.json` | 任务状态快照 | 是：与 `AnalysisJobManager.status()` 字段集一致 |
 | `playback_instruction.v1.json` | 目标播放指令（四标识） | 否：草案，P3-06 实现后纳入 |
-| `error.v1.json` | 目标错误结构 | 否：草案，P3-01 实现后纳入 |
+| `error.v1.json` | 错误结构 | 是：P3-01 起由 `ApiError` 校验（§11） |
+| `error.conflict_stale.v1.json` | 修订已过期（409 conflict）样例 | 是：P3-01 |
+| `analysis_states/*.v1.json` | 任务生命周期样例（queued/cancelling/partial/cancelled/interrupted/failed） | 是：P3-01，逐份按 `AnalysisStatus` 校验 |
+| `sse_unknown_event.v1.json` | 未知 SSE 事件（前向兼容样例） | 是：P3-01，断言该事件名**不在**注册表 |
 | `settings_patch.v1.json` | 目标 patch 请求/响应 | 否：草案，P3-05 实现后纳入 |
 
 浏览器回归执行方式（P0 现状 → P4 目标）：
@@ -207,3 +219,43 @@ queued → running → completed
 - 依赖门槛：Playwright 只在开发依赖里，CI 缺失时该用例跳过并记录「未执行」，不以单测冒充浏览器验证。
 
 **验收**：`tests/test_contracts.py` 校验前两份 fixture 与真实 DTO 的字段集一致；草案三份只校验 JSON 合法且四标识齐全（防止 P3-06 悄悄少字段）。
+
+---
+
+## 11. 契约版本与生成链路（P3-01 落地）
+
+唯一事实来源是 `src/server/contracts/`（pydantic v2 模型），链路为：
+
+```text
+src/server/contracts/*.py  ──contract_schema()──▶ docs/contracts/schema/contract.v1.json
+                          ──gen_web_contract.py─▶ web/src/api/contract.gen.ts ──▶ types.ts（仅再导出）
+```
+
+- `contracts/version.py`：`CONTRACT_VERSION`（当前 1）、请求头 `X-Contract-Version`、
+  SSE 查询参数 `contract`、`LEGACY_CLIENTS_ALLOWED`（过渡窗口，P5-06 后置 False）。
+- `contracts/errors.py`：错误码枚举 + HTTP 状态映射 + 四个全局处理器；非 2xx 一律
+  `{"code","message","retryable","entityId"}` 并附兼容键 `detail`（同 message）。
+- `contracts/events.py`：`SseEventPayloads` 的字段即事件名，`EVENT_MODELS` 由其派生；
+  生成到 TS 后是 `EventPayloadMap`/`EventName`，前端 `openEventStream` 按事件名绑定
+  data 类型。
+- `contracts/document.py`：根文档把四组 DTO 与事件载荷聚成一份 schema，
+  `schema_digest()` 作为产物指纹（写在 TS 头部，也由 `GET /api/contract` 回给客户端）。
+- 重新生成：`python scripts/gen_web_contract.py`；只校验：`--check`（到达 redeye
+  视 CI 与 `tests/test_contracts.py::test_contract_artifacts_are_current`）。
+
+**版本协商**：客户端在每个 HTTP 请求带 `X-Contract-Version`，EventSource 走
+`?contract=`。服务端只接受与 `CONTRACT_VERSION` 相等的自报版本，否则在进入端点前
+返回 409 `contract_mismatch`；**不带**版本视为 legacy 客户端并放行（旧 Qt/旧 Web
+构建的过渡窗口）。因此：只增字段不升版本；删字段、改语义、改事件载荷必须升版本，
+旧客户端会被明确拒绝，而不是收到形状错误的数据。
+
+**本轮冻结范围**：books/chapters/reader/characters（含请求体）、analysis 任务状态与
+事件、playback 快照/控制/ack 与事件、settings/voices/cache 响应、`/api/health`、
+`/api/contract`。**不在本轮**：settings 的键白名单与 patch 语义（P3-05）、播放四标识
+与代次（P3-06）、播放计划失效（P3-08）、按修订的书籍 DTO（P3-03）。前四份 fixture 中
+`playback_instruction.v1.json` 仍是 P3-06 的目标草案，`settings_patch.v1.json` 仍是
+P3-05 的目标草案。
+
+**已知边界**：`GET/PUT /api/settings` 线上仍是键值字典（`SettingsView` =
+`Record<string, string | boolean>`），因为服务端此刻没有键白名单；P3-05 收紧为具名
+模型时按本§升级。

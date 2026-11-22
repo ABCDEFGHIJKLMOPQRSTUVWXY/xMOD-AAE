@@ -20,6 +20,7 @@ from analysis_pipeline.models import (
     SceneInfo,
     SpeakerAssignment,
 )
+from storage import revisions
 from storage.connection import TransactionalStorage, atomic, get_database
 from storage.errors import RepositoryQueryError, RepositoryWriteError
 
@@ -1053,6 +1054,45 @@ class AnalysisRepository(TransactionalStorage):
             "SELECT current_revision_id, current_chunk_plan_id FROM books WHERE id = ?",
             (book_id,),
         )
+
+    # ── 规范修订与映射（P2-02）────────────────────────────────────
+    @atomic
+    def sync_canonical_revision(
+        self,
+        book_id: str,
+        document,
+        source_hash: str | None = None,
+        source_verified: int = 0,
+    ) -> dict:
+        """登记规范修订、结构并映射旧修订的人工数据（幂等）。"""
+        conn = self._connect()
+        try:
+            result = revisions.sync_canonical_revision(
+                conn,
+                book_id,
+                document,
+                source_hash=source_hash,
+                source_verified=source_verified,
+            )
+            self._commit(conn)
+            return result
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("sync_canonical_revision", exc) from exc
+
+    def list_revision_chapters(self, revision_id: str) -> list[dict]:
+        return revisions.list_chapters(self._connect(), revision_id)
+
+    def get_revision_chapter(self, revision_id: str, chapter_index: int) -> dict | None:
+        return revisions.get_chapter(self._connect(), revision_id, chapter_index)
+
+    def list_revision_pending(
+        self, book_id: str, revision_id: str | None = None
+    ) -> list[dict]:
+        return revisions.list_pending(self._connect(), book_id, revision_id)
+
+    def list_override_bindings(self, book_id: str, revision_id: str) -> list[dict]:
+        return revisions.list_override_bindings(self._connect(), book_id, revision_id)
 
     def get_revision(self, revision_id: str) -> dict | None:
         return self._one(

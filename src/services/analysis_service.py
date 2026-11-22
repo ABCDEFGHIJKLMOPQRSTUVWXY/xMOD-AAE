@@ -18,6 +18,7 @@ from analysis_pipeline.pipeline import AnalysisPipeline
 from character_engine.character_store import CharacterStore
 from character_engine.llm_analyzer import CharacterProfile
 from storage.repository import AnalysisRepository
+from text_processor import canonical
 from text_processor.chapter import split as split_chapters
 from text_processor.dialogue import extract_spans
 
@@ -157,6 +158,10 @@ class AnalysisService:
         text = load(book["filepath"])
         chapters = parse_book_text(text)
         self.repo.sync_book_structure(book_id, chapters)
+        # P2-02：同一份原文同时登记规范修订（新解析语义）并映射旧修订的人工
+        # 数据。books.current_* 仍指向 legacy 修订，切换是 P2-03 的显式动作，
+        # 否则旧有效结果会在读者侧凭空消失。
+        self.repo.sync_canonical_revision(book_id, canonical.parse(text))
         return chapters
 
     # ── 全量分析 ───────────────────────────────────────────────────

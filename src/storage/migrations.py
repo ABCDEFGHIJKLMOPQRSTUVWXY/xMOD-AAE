@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 6
+CURRENT_VERSION = 7
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -266,6 +266,97 @@ CREATE INDEX IF NOT EXISTS idx_manual_overrides_book
     ON manual_overrides(book_id, target_kind);
 """
 
+
+# v7：规范修订的结构与人工数据映射（P2-02）。
+# 结构按 revision 隔离：legacy 修订仍是 chapters/segments 的现状快照，规范修订
+# 写自己的章/段/分段行，坐标是规范文本码点（P2-01）。映射结果与待确认排队
+# 都落库，因为「不确定就保留原记录」必须可查询，而不是只在日志里说一句。
+_V7_TABLES = """
+CREATE TABLE IF NOT EXISTS revision_chapters (
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'chapter',
+    title TEXT NOT NULL DEFAULT '',
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    lead TEXT NOT NULL DEFAULT '',
+    tail TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (revision_id, chapter_index)
+);
+
+CREATE TABLE IF NOT EXISTS revision_paragraphs (
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    para_index INTEGER NOT NULL,
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    separator TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (revision_id, chapter_index, para_index)
+);
+
+CREATE TABLE IF NOT EXISTS revision_segments (
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL,
+    para_index INTEGER NOT NULL,
+    segment_index INTEGER NOT NULL,
+    span_index INTEGER NOT NULL DEFAULT -1,
+    segment_kind TEXT NOT NULL DEFAULT 'narration',
+    start_offset INTEGER NOT NULL DEFAULT 0,
+    end_offset INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (revision_id, chapter_index, para_index, segment_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revision_segments_ref
+    ON revision_segments(revision_id, chapter_index);
+
+CREATE TABLE IF NOT EXISTS revision_mappings (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    from_revision_id TEXT NOT NULL,
+    to_revision_id TEXT NOT NULL,
+    stats_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, from_revision_id, to_revision_id)
+);
+
+CREATE TABLE IF NOT EXISTS revision_mapping_pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    from_revision_id TEXT NOT NULL,
+    to_revision_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'segment',
+    from_ref TEXT NOT NULL,
+    candidates_json TEXT NOT NULL DEFAULT '[]',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE (book_id, from_revision_id, to_revision_id, kind, from_ref)
+);
+
+CREATE TABLE IF NOT EXISTS manual_override_bindings (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chapter_index INTEGER,
+    para_index INTEGER,
+    span_index INTEGER,
+    resolution TEXT NOT NULL DEFAULT 'pending',
+    updated_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, target_kind, target_id, revision_id)
+);
+
+CREATE TABLE IF NOT EXISTS revision_progress (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    revision_id TEXT NOT NULL REFERENCES text_revisions(revision_id) ON DELETE CASCADE,
+    chapter_index INTEGER,
+    chunk_index INTEGER,
+    source_position TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT 'pending',
+    updated_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (book_id, revision_id)
+);
+"""
+
 # v6：任务状态持久化需要进度与取消信息（P1-05）。工作线程句柄仍然只存在内存里。
 _JOB_COLUMNS: list[tuple[str, str, str]] = [
     ("analysis_jobs", "current", "ALTER TABLE analysis_jobs ADD COLUMN current INTEGER NOT NULL DEFAULT 0"),
@@ -403,6 +494,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v5(conn)
     if version < 6:
         _migrate_v6(conn)
+    if version < 7:
+        _migrate_v7(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -412,7 +505,13 @@ def _migrate_v6(conn: sqlite3.Connection) -> int:
         _ensure_column(conn, table, column, ddl)
     conn.execute("PRAGMA user_version = 6")
     conn.commit()
-    return 6
+
+
+def _migrate_v7(conn: sqlite3.Connection) -> int:
+    """规范修订结构、映射结果、待确认队列与人工覆盖绑定（P2-02）。"""
+    conn.executescript(_V7_TABLES)
+    conn.execute("PRAGMA user_version = 7")
+    conn.commit()
 
 
 def _migrate_v5(conn: sqlite3.Connection) -> int:

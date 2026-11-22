@@ -181,7 +181,7 @@ M1 验收：候选计算、持久任务、人工覆盖与原子提交联通；�
 
 ### P2-02 建立新文本修订与人工数据映射
 
-- 状态：待开始；主责：后端；规模：L；依赖：P2-01、P1-04、P1-07。
+- 状态：完成（2026-11-22，迁移 v7 + `src/storage/revisions.py` + repository 的 `sync_canonical_revision`/`list_revision_chapters`/`get_revision_chapter`/`list_revision_pending`/`list_override_bindings`，导入路径 `AnalysisService.parse_book` 同时登记规范修订；交付 `tests/test_revision_mapping.py`（9 条）。修订 ID 为 `canonical:{parser_version}:{book}:{规范文本指纹前16位}`，重复导入命中同一修订；legacy 修订与 `books.current_*` 指针均不改写（切换留给 P2-03）；映射顺序 坐标 → 同段同文本，同章同文本只排队；人工覆盖原行只读，结论写 `manual_override_bindings`（exact/mapped/pending）；待确认项落 `revision_mapping_pending` 供查询）；主责：后端；规模：L；依赖：P2-01、P1-04、P1-07。
 - 范围：导入/结构同步、revision 存储、人工覆盖与阅读位置。
 - 实施：按原文/规范文本哈希和解析器版本复用或新建修订；不修改 legacy 修订内容；映射旧新片段、角色关联和进度；歧义记录进入待确认队列。
 - 交付：新修订迁移、映射报告及待确认查询接口。
@@ -233,11 +233,12 @@ M2 验收：新修订、完整预算、结构化检索和保守重分析联通�
 
 ### P3-01 分组冻结 HTTP/SSE 契约并同步前端类型
 
-- 状态：待开始；主责：后端/前端；规模：M；依赖：P0-05、P1-02。
+- 状态：完成（2026-11-22，交付 `src/server/contracts/`、`docs/contracts/schema/contract.v1.json`、`web/src/api/contract.gen.ts`、`docs/reports/refactor/P3_01_CONTRACT.md`）；主责：后端/前端；规模：M；依赖：P0-05、P1-02。
 - 范围：API 请求/响应、`web/src/api/types.ts`、SSE 类型和契约 fixture。
 - 实施：按设置/音色、任务、阅读/纠错、播放四组确定字段、错误、状态、版本；前端类型从同一来源生成或做自动一致性校验；定义旧契约的适配和切换点。
 - 交付：更新契约文档、成功/未知/partial/cancelled/interrupted/stale/失败样例、契约检查。
 - 完成条件：前端可独立使用 fixture 开发；新增字段兼容；破坏性变更能明确拒绝旧客户端；业务状态不再靠任意字典和 `as never` 传递。
+- 落地事实：唯一事实来源为 `src/server/contracts/`（pydantic v2）→ `scripts/gen_web_contract.py` 生成 JSON Schema 与前端类型；`tests/test_contracts.py` 17 条检查（产物一致性、DTO 对拍、路由 response_model 覆盖、SSE 注册、错误码与文档一致、版本守卫、as-never 清零）；全量 `pytest -q` 445 passed。settings 键白名单/patch 语义仍属 P3-05，播放四标识仍属 P3-06。
 
 ### P3-02 建立标准 Python 包、CLI 和 Web 依赖边界
 
