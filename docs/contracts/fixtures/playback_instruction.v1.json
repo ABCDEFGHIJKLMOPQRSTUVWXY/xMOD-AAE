@@ -1,0 +1,14 @@
+{
+  "event": "play",
+  "sessionId": "sess-1",
+  "generation": 3,
+  "playRequestId": "req-0007",
+  "audioChunkId": "audio-md5-abc123",
+  "index": 7,
+  "paraIndex": 2,
+  "start": 14,
+  "end": 27,
+  "url": "/api/audio/audio-md5-abc123",
+  "rate": 1,
+  "total": 34
+}

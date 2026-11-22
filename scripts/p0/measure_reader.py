@@ -84,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="p0-measure-reader")
     parser.add_argument("--repeat", type=int, default=5, help="热路径重复次数")
     parser.add_argument("--json", default="", help="把原始结果写到该路径")
+    parser.add_argument(
+        "--db", default="", help="改为测量已有的库（如 P0-04 种子库），默认用 fixture 种子"
+    )
+    parser.add_argument("--book-id", default="", help="配合 --db 指定书 id")
     args = parser.parse_args(argv)
 
     with tempfile.TemporaryDirectory(
@@ -96,38 +100,74 @@ def main(argv: list[str] | None = None) -> int:
         install_sql_counter()
 
         from tests.fixtures.reader_setup import BOOK_ID, seed_analyzed_store
-
-        db_path = os.path.join(tmpdir, "store.db")
-        ctx = seed_analyzed_store(db_path, tmpdir)
-
         from server.deps import init_deps
         from server.reader_service import ReaderService
+
+        ctx: dict = {}
+        if args.db:
+            # 测已有库（P0-04 种子库、迁移演练库）：同一套指标，不同数据规模
+            from character_engine.character_store import CharacterStore
+
+            db_path = os.path.abspath(args.db)
+            book_id = args.book_id or BOOK_ID
+            store = CharacterStore(db_path)
+            store.init_db()
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            try:
+                row = conn.execute(
+                    "SELECT filepath FROM books WHERE id = ?", (book_id,)
+                ).fetchone()
+            finally:
+                conn.close()
+            if row is None:
+                raise SystemExit(f"库 {db_path} 中没有书 {book_id}")
+            filepath = row["filepath"]
+            source = "provided-db"
+            conn = sqlite3.connect(db_path)
+            try:
+                total_chapters = conn.execute(
+                    "SELECT COUNT(*) FROM chapters WHERE book_id = ?", (book_id,)
+                ).fetchone()[0]
+            finally:
+                conn.close()
+        else:
+            db_path = os.path.join(tmpdir, "store.db")
+            ctx = seed_analyzed_store(db_path, tmpdir)
+            store = ctx["store"]
+            book_id = BOOK_ID
+            filepath = ctx["filepath"]
+            source = "fixture-seed"
+            total_chapters = len(ctx["chapters"])
 
         deps = init_deps(
             db_path=db_path,
             cache_dir=os.path.join(tmpdir, "cache"),
-            store=ctx["store"],
+            store=store,
         )
         service = ReaderService(deps)
-        total_chapters = len(ctx["chapters"])
+
+        fixture_info = {
+            "book_id": book_id,
+            "source": source,
+            "chapters": total_chapters,
+            "file_bytes": os.path.getsize(filepath) if os.path.exists(filepath) else 0,
+            "db_bytes": os.path.getsize(db_path),
+        }
+        if ctx.get("chapters"):
+            fixture_info["text_chars"] = sum(len(c["content"]) for c in ctx["chapters"])
 
         result: dict = {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "python": sys.version.split()[0],
-            "fixture": {
-                "book_id": BOOK_ID,
-                "chapters": total_chapters,
-                "text_chars": sum(len(c["content"]) for c in ctx["chapters"]),
-                "file_bytes": os.path.getsize(ctx["filepath"]),
-                "db_bytes": os.path.getsize(db_path),
-            },
+            "fixture": fixture_info,
             "repeat": args.repeat,
         }
 
         # 冷启动：进程内第一次 open_book
         with count_sql(), count_file_reads():
             start = time.perf_counter()
-            data = service.open_book(BOOK_ID)
+            data = service.open_book(book_id)
             cold_ms = (time.perf_counter() - start) * 1000
             cold_sql = _COUNTER["sql"]
             cold_reads = _COUNTER["file_reads"]
@@ -145,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         for _ in range(args.repeat):
             with count_sql(), count_file_reads():
                 start = time.perf_counter()
-                service.open_book(BOOK_ID)
+                service.open_book(book_id)
                 warm_ms.append((time.perf_counter() - start) * 1000)
                 warm_sql.append(_COUNTER["sql"])
                 warm_reads.append(_COUNTER["file_reads"])
@@ -161,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
             tracemalloc.start()
             with count_sql():
                 start = time.perf_counter()
-                view = service.build_chapter_view(BOOK_ID, chapter_index)
+                view = service.build_chapter_view(book_id, chapter_index)
                 elapsed = (time.perf_counter() - start) * 1000
                 sql_count = _COUNTER["sql"]
             _, peak = tracemalloc.get_traced_memory()
@@ -182,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         with count_sql():
             start = time.perf_counter()
             for index in range(total_chapters):
-                service.build_chapter_view(BOOK_ID, index)
+                service.build_chapter_view(book_id, index)
             total_ms = (time.perf_counter() - start) * 1000
             full_sql = _COUNTER["sql"]
         result["full_book_sequential"] = {

@@ -1,0 +1,40 @@
+{
+  "bookId": "fixture-book",
+  "chapterIndex": 0,
+  "title": "第一章 出山",
+  "totalChapters": 100,
+  "paragraphs": [
+    {
+      "paraIndex": 0,
+      "text": "李耀走进山门，抬头看了看天。\n“师兄，今天练什么？”",
+      "segments": [
+        {
+          "start": 0,
+          "end": 13,
+          "kind": "narration",
+          "speaker": null,
+          "speakerId": null
+        },
+        {
+          "start": 14,
+          "end": 27,
+          "kind": "dialogue",
+          "speaker": "李耀",
+          "speakerId": 1
+        }
+      ]
+    }
+  ],
+  "chunks": [
+    {
+      "index": 0,
+      "paraIndex": 0,
+      "start": 14,
+      "end": 27,
+      "text": "师兄，今天练什么？",
+      "driver": "edge-tts",
+      "voiceId": "zh-CN-YunxiNeural",
+      "voiceParams": null
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "state": "running",
+  "kind": "full",
+  "bookId": "fixture-book",
+  "segmentIds": [],
+  "current": 12,
+  "total": 48,
+  "message": "正在分析第 12/48 块",
+  "error": null,
+  "resultCount": 12
+}

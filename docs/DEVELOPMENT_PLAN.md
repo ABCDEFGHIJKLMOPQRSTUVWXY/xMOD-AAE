@@ -83,7 +83,7 @@ flowchart LR
 
 ### P0-03 跑通现状并记录效果与性能基线
 
-- 状态：待验收（2026-11-22，pytest/vitest/typecheck/build 与章节读取基线已记录；真实 LLM/TTS 冒烟与真实库延迟未执行）；主责：验证；规模：M；依赖：P0-02。
+- 状态：完成（2026-11-22，pytest 323 passed / vitest 5 passed / vue-tsc 与 build 通过、章节读取冷热基线与种子库复测已记录。真实 LLM/Edge/MiMo 冒烟按 M0 规则保留为集成门槛，见 `P0_BASELINE.md` §7）；主责：验证；规模：M；依赖：P0-02。
 - 范围：现有 pytest、Vitest、类型检查、生产构建、`scripts/run_eval.py`、章节读取路径。
 - 实施：记录通过/失败/未执行及失败原因；测固定小说指标、章节冷/热延迟、原文读取次数、SQL 次数和峰值内存；将环境限制与产品缺陷分开登记。
 - 交付：补齐 `P0_BASELINE.md`；性能原始数据；真实 LLM/Edge/MiMo 冒烟状态表。没有凭据则只填模拟结果与未执行理由。
@@ -91,7 +91,7 @@ flowchart LR
 
 ### P0-04 建立一致性备份、种子库与迁移演练工具
 
-- 状态：待开始；主责：后端/验证；规模：M；依赖：P0-02。
+- 状态：完成（2026-11-22，交付 `src/storage/backup.py`、`tests/fixtures/migration_seed.py`、`tests/test_backup_restore.py`（10 条）、`scripts/p0/backup_db.py`、`scripts/p0/migrate_drill.py`、`docs/reports/refactor/MIGRATION_BASELINE.md`）；主责：后端/验证；规模：M；依赖：P0-02。
 - 范围：`storage/migrations.py`、测试种子、计划中的备份/迁移检查脚本。
 - 实施：构造含人工角色、音色、进度、旧分析和活跃 WAL 的种子库；提供一致性备份、恢复、完整性/外键检查和用户数据摘要核对；预留迁移中断故障点。
 - 交付：`tests/fixtures/` 的迁移种子；备份恢复测试；`docs/reports/refactor/MIGRATION_BASELINE.md`。备份不把凭据明文打进报告。
@@ -99,7 +99,7 @@ flowchart LR
 
 ### P0-05 固定身份、状态与跨端契约草案
 
-- 状态：待开始；主责：后端/前端；规模：M；依赖：P0-01、P0-02。
+- 状态：完成（2026-11-22，交付 `docs/contracts/REFACTOR_CONTRACTS.md`、`docs/contracts/fixtures/*.json`（5 份）、`tests/test_contracts.py`（6 条）；草案三份 fixture 待 P3 落地后升级为真实 DTO 对拍）；主责：后端/前端；规模：M；依赖：P0-01、P0-02。
 - 范围：`analysis_pipeline/models.py`、现有 API/TS 类型、播放/任务状态。
 - 实施：约定 book/revision/plan/segment/audio ID、码点与 UTF-16 转换边界、候选与有效结果、人工覆盖优先级、job 状态、播放标识、错误类型和设置 patch；定义旧契约适配期限。
 - 交付：`docs/contracts/REFACTOR_CONTRACTS.md` 草案及共用 JSON fixtures；确定浏览器回归的执行方式和测试依赖，不改变产品技术栈。

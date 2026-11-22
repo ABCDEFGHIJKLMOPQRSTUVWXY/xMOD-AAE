@@ -1,0 +1,6 @@
+{
+  "code": "provider_timeout",
+  "message": "语音合成超时，可重试",
+  "retryable": true,
+  "entityId": "audio-md5-abc123"
+}

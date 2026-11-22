@@ -1,0 +1,48 @@
+{
+  "generated_at": "2026-11-22T11:37:18+0800",
+  "python": "3.11.4",
+  "elapsed_ms": 409.0,
+  "fault_points": 3,
+  "failures": 0,
+  "runs": [
+    {
+      "db": "C:\\Users\\Halin\\AppData\\Local\\Temp\\dsh-win-bash-5744-84255a30\\p0-cli-zrxf2z9g\\xmod-p0-migrate-bp_nhpsb\\legacy-0.db",
+      "fault_sql": "PRAGMA user_version = 1",
+      "interrupted": true,
+      "error": "injected-interrupt: PRAGMA user_version = 1",
+      "user_version_after_interrupt": 0,
+      "final_version": 3,
+      "target_version": 3,
+      "user_data_unchanged": true,
+      "integrity_ok": true,
+      "foreign_key_violations": 0,
+      "legacy_user_version": 0
+    },
+    {
+      "db": "C:\\Users\\Halin\\AppData\\Local\\Temp\\dsh-win-bash-5744-84255a30\\p0-cli-zrxf2z9g\\xmod-p0-migrate-bp_nhpsb\\legacy-1.db",
+      "fault_sql": "PRAGMA user_version = 2",
+      "interrupted": true,
+      "error": "injected-interrupt: PRAGMA user_version = 2",
+      "user_version_after_interrupt": 1,
+      "final_version": 3,
+      "target_version": 3,
+      "user_data_unchanged": true,
+      "integrity_ok": true,
+      "foreign_key_violations": 0,
+      "legacy_user_version": 0
+    },
+    {
+      "db": "C:\\Users\\Halin\\AppData\\Local\\Temp\\dsh-win-bash-5744-84255a30\\p0-cli-zrxf2z9g\\xmod-p0-migrate-bp_nhpsb\\legacy-2.db",
+      "fault_sql": "PRAGMA user_version = 3",
+      "interrupted": true,
+      "error": "injected-interrupt: PRAGMA user_version = 3",
+      "user_version_after_interrupt": 2,
+      "final_version": 3,
+      "target_version": 3,
+      "user_data_unchanged": true,
+      "integrity_ok": true,
+      "foreign_key_violations": 0,
+      "legacy_user_version": 0
+    }
+  ]
+}
