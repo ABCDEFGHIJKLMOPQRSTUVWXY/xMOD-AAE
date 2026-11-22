@@ -169,6 +169,18 @@ def test_repeated_dialogue_gets_distinct_references():
     assert [paragraph.para_index for paragraph in document.sections[0].paragraphs] == [0, 1, 2, 3]
 
 
+def test_long_range_alias_sample_keeps_positions():
+    """长距离称呼/身份揭示样本：别名与本名分属两章，位置不能被解析抹平。"""
+    document = canonical.parse(corpus.LONG_RANGE_ALIAS)
+    assert len(document.sections) == 2
+    first, second = document.sections
+    assert "阿沅" in document.text_of(first.span)
+    assert "沈沅" not in document.text_of(first.span), "本名不能在第一章提前出现"
+    assert "沈沅" in document.text_of(second.span)
+    assert len(first.paragraphs) >= 30
+    assert len(second.paragraphs) >= 30
+
+
 def test_nested_quotes_are_not_lost():
     document = canonical.parse(corpus.NESTED_QUOTES)
     body = [

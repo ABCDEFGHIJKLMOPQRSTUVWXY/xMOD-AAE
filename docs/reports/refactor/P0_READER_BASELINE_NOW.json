@@ -1,0 +1,60 @@
+{
+  "generated_at": "2026-11-23T00:40:45+0800",
+  "python": "3.11.4",
+  "fixture": {
+    "book_id": "fixture-book",
+    "source": "fixture-seed",
+    "chapters": 100,
+    "file_bytes": 34560,
+    "db_bytes": 4096,
+    "text_chars": 11732
+  },
+  "repeat": 5,
+  "open_book_cold": {
+    "ms": 47.51,
+    "sql_statements": 12,
+    "file_reads": 1,
+    "chapters": 100
+  },
+  "open_book_warm": {
+    "count": 5,
+    "min_ms": 10.65,
+    "median_ms": 10.95,
+    "max_ms": 12.32,
+    "sql_statements_median": 15,
+    "file_reads_per_call": 1
+  },
+  "chapter_view": [
+    {
+      "chapter_index": 0,
+      "paragraphs": 14,
+      "chunks": 34,
+      "ms": 66.91,
+      "sql_statements": 24,
+      "peak_kb": 600.1
+    },
+    {
+      "chapter_index": 1,
+      "paragraphs": 9,
+      "chunks": 23,
+      "ms": 52.98,
+      "sql_statements": 24,
+      "peak_kb": 601.0
+    },
+    {
+      "chapter_index": 99,
+      "paragraphs": 6,
+      "chunks": 12,
+      "ms": 53.55,
+      "sql_statements": 22,
+      "peak_kb": 600.0
+    }
+  ],
+  "full_book_sequential": {
+    "chapters": 100,
+    "total_ms": 1346.8,
+    "per_chapter_ms": 13.47,
+    "sql_statements": 2016,
+    "sql_per_chapter": 20.2
+  }
+}

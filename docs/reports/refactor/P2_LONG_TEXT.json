@@ -1,0 +1,168 @@
+{
+  "generated_at": "2026-11-23T00:40:26+0800",
+  "python": "3.11.4",
+  "sample": {
+    "chars": 1000748,
+    "bytes": 2872032,
+    "chapters": 494
+  },
+  "repeat": 3,
+  "canonical_build": {
+    "canonical_parse_ms": 687.52,
+    "canonical_sync_ms": 998.38,
+    "revision": {
+      "revision_id": "canonical:canonical-v1:long-book:067b6a65edd6ba75",
+      "created": true,
+      "structure_written": true,
+      "structure": {
+        "chapters": 495,
+        "paragraphs": 31618,
+        "segments": 93862,
+        "char_count": 1000748
+      },
+      "from_revision_id": null,
+      "mapping": {
+        "stats": {},
+        "pending": 0
+      },
+      "bindings": {
+        "bound": 0,
+        "pending": 0
+      },
+      "progress": {
+        "resolution": "skipped"
+      }
+    },
+    "paragraphs": 31618,
+    "segments": 93862
+  },
+  "canonical_reads": {
+    "chapter_titles_cold": {
+      "ms": 7.39,
+      "sql": 13,
+      "file_reads": 0,
+      "chapters": 495,
+      "peak_kb": 493.5
+    },
+    "chapter_titles_warm": {
+      "count": 3,
+      "min_ms": 3.18,
+      "median_ms": 3.28,
+      "max_ms": 3.79,
+      "sql_median": 16,
+      "file_reads_per_call": 0
+    },
+    "chapter_views": [
+      {
+        "chapter_index": 0,
+        "paragraphs": 1,
+        "ms": 15.84,
+        "sql": 25,
+        "file_reads": 0,
+        "peak_kb": 8569.2
+      },
+      {
+        "chapter_index": 1,
+        "paragraphs": 64,
+        "ms": 21.19,
+        "sql": 25,
+        "file_reads": 0,
+        "peak_kb": 8569.0
+      },
+      {
+        "chapter_index": 247,
+        "paragraphs": 64,
+        "ms": 20.64,
+        "sql": 25,
+        "file_reads": 0,
+        "peak_kb": 8569.0
+      },
+      {
+        "chapter_index": 494,
+        "paragraphs": 64,
+        "ms": 36.15,
+        "sql": 25,
+        "file_reads": 0,
+        "peak_kb": 8587.2
+      }
+    ],
+    "sequential": {
+      "chapters": 7,
+      "total_ms": 113.14,
+      "per_chapter_ms": 16.16,
+      "sql_total": 175,
+      "sql_per_chapter": 25.0,
+      "file_reads": 0
+    }
+  },
+  "legacy_build": {
+    "legacy_parse_ms": 479.74,
+    "legacy_sync_ms": 1001.63,
+    "chapters": 494,
+    "paragraphs": 31616
+  },
+  "legacy_reads": {
+    "chapter_titles_cold": {
+      "ms": 1908.53,
+      "sql": 12,
+      "file_reads": 1,
+      "chapters": 494,
+      "peak_kb": 65117.1
+    },
+    "chapter_titles_warm": {
+      "count": 3,
+      "min_ms": 473.81,
+      "median_ms": 482.23,
+      "max_ms": 510.54,
+      "sql_median": 15,
+      "file_reads_per_call": 1
+    },
+    "chapter_views": [
+      {
+        "chapter_index": 0,
+        "paragraphs": 64,
+        "ms": 1803.26,
+        "sql": 20,
+        "file_reads": 1,
+        "peak_kb": 42322.5
+      },
+      {
+        "chapter_index": 1,
+        "paragraphs": 64,
+        "ms": 1826.71,
+        "sql": 20,
+        "file_reads": 1,
+        "peak_kb": 42322.4
+      },
+      {
+        "chapter_index": 247,
+        "paragraphs": 64,
+        "ms": 1797.69,
+        "sql": 20,
+        "file_reads": 1,
+        "peak_kb": 42322.3
+      },
+      {
+        "chapter_index": 493,
+        "paragraphs": 64,
+        "ms": 1854.16,
+        "sql": 20,
+        "file_reads": 1,
+        "peak_kb": 42322.4
+      }
+    ],
+    "sequential": {
+      "chapters": 7,
+      "total_ms": 3414.06,
+      "per_chapter_ms": 487.72,
+      "sql_total": 140,
+      "sql_per_chapter": 20.0,
+      "file_reads": 7
+    }
+  },
+  "content_gate": {
+    "reconstruct_matches": true,
+    "sections": 495,
+    "short_paragraphs_kept": 2
+  }
+}
