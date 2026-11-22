@@ -6,23 +6,31 @@ import sys
 from typing import TYPE_CHECKING
 
 from secret_store import clear_secret, get_secret, is_secret_key, set_secret
+from storage.connection import TransactionalStorage, atomic, get_database
+from storage.errors import RepositoryQueryError, RepositoryWriteError
 
 if TYPE_CHECKING:
     from .llm_analyzer import CharacterProfile
 
 
-class CharacterStore:
+class CharacterStore(TransactionalStorage):
+    """V1 表读写（books / characters / voice_map / settings）。
+
+    连接与事务统一走 storage.connection（P1-01）：连接按线程分配、单条写语句
+    自动提交；需要原子性时用 store.transaction()。
+    """
+
     def __init__(self, db_path: str):
         self.db_path = db_path
-        self._conn: sqlite3.Connection | None = None
+        self._db = get_database(db_path)
 
     def _connect(self) -> sqlite3.Connection:
-        if self._conn is None:
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA foreign_keys=ON")
-        return self._conn
+        return self._db.connection()
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        """兼容旧调用：始终是当前线程的连接，可以被事务包裹。"""
+        return self._db.connection()
 
     def _ensure_column(self, table: str, column: str, ddl: str):
         """Add a column if it does not exist yet (idempotent migration)."""
@@ -93,7 +101,7 @@ class CharacterStore:
             "characters", "voice_params",
             "ALTER TABLE characters ADD COLUMN voice_params TEXT DEFAULT '{}'",
         )
-        conn.commit()
+        self._commit(conn)
 
         # ── V2 幂等迁移：新表 + 新列（storage.migrations）────────────
         from storage.migrations import migrate
@@ -101,14 +109,10 @@ class CharacterStore:
         migrate(conn)
 
     def close(self):
-        """Close the underlying SQLite connection, if open."""
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            except Exception:
-                pass
-            self._conn = None
+        """关闭所有线程上已建立的连接。"""
+        self._db.close_all()
 
+    @atomic
     def save_characters(self, book_id: str, profiles: list[CharacterProfile]):
         conn = self._connect()
         try:
@@ -144,11 +148,12 @@ class CharacterStore:
                         ),
                     ),
                 )
-            conn.commit()
+            self._commit(conn)
         except Exception:
-            conn.rollback()
+            self._rollback(conn)
             raise
 
+    @atomic
     def upsert_character_profile(self, book_id: str, profile) -> int:
         """按 name/canonical_name 幂等 upsert 角色画像。
 
@@ -198,7 +203,7 @@ class CharacterStore:
                         existing["id"],
                     ),
                 )
-                conn.commit()
+                self._commit(conn)
                 return existing["id"]
             cur = conn.execute(
                 """INSERT INTO characters
@@ -219,10 +224,10 @@ class CharacterStore:
                     payload,
                 ),
             )
-            conn.commit()
+            self._commit(conn)
             return cur.lastrowid
         except Exception:
-            conn.rollback()
+            self._rollback(conn)
             raise
 
     def get_characters(self, book_id: str) -> list[dict]:
@@ -246,9 +251,10 @@ class CharacterStore:
                 result.append(d)
             return result
         except Exception as exc:
-            print(f"[CharacterStore] get_characters error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_characters", exc) from exc
             return []
 
+    @atomic
     def update_character_voice(
         self,
         book_id: str,
@@ -290,10 +296,10 @@ class CharacterStore:
                     speaker_name,
                 ),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[CharacterStore] update_character_voice error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("update_character_voice", exc) from exc
 
     @staticmethod
     def _parse_voice_params(value: str) -> dict:
@@ -349,7 +355,7 @@ class CharacterStore:
                 }
             return result
         except Exception as exc:
-            print(f"[CharacterStore] get_voice_map error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_voice_map", exc) from exc
             return {
                 "_narrator_": {
                     "voice_id": "zh-CN-XiaoxiaoNeural",
@@ -358,6 +364,7 @@ class CharacterStore:
                 }
             }
 
+    @atomic
     def save_voice_map(self, book_id: str, voice_map: dict[str, dict | str]):
         """Persist a voice map.
 
@@ -397,10 +404,10 @@ class CharacterStore:
                         speaker_name,
                     ),
                 )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[CharacterStore] save_voice_map error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("save_voice_map", exc) from exc
 
     def get_setting(self, key: str, default: str = "") -> str:
         if is_secret_key(key):
@@ -414,19 +421,20 @@ class CharacterStore:
             ).fetchone()
             return row["value"] if row else default
         except Exception as exc:
-            print(f"[CharacterStore] get_setting error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_setting", exc) from exc
             return default
 
+    @atomic
     def set_setting(self, key: str, value: str):
         if is_secret_key(key):
             set_secret(key, value)
             try:
                 conn = self._connect()
                 conn.execute("DELETE FROM settings WHERE key = ?", (key,))
-                conn.commit()
+                self._commit(conn)
             except Exception as exc:
-                conn.rollback()
-                print(f"[CharacterStore] set_setting error: {exc}", file=sys.stderr)
+                self._rollback(conn)
+                raise RepositoryWriteError("set_setting", exc) from exc
             return
         try:
             conn = self._connect()
@@ -434,10 +442,10 @@ class CharacterStore:
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (key, value),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[CharacterStore] set_setting error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("set_setting", exc) from exc
 
     def get_all_settings(self) -> dict[str, str]:
         try:
@@ -451,9 +459,10 @@ class CharacterStore:
                         result[key] = secret
             return result
         except Exception as exc:
-            print(f"[CharacterStore] get_all_settings error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_all_settings", exc) from exc
             return {}
 
+    @atomic
     def add_book(self, book_id: str, title: str, filepath: str) -> bool:
         try:
             conn = self._connect()
@@ -466,10 +475,10 @@ class CharacterStore:
                 "INSERT INTO books (id, title, filepath) VALUES (?, ?, ?)",
                 (book_id, title, filepath),
             )
-            conn.commit()
+            self._commit(conn)
             return True
         except Exception as exc:
-            print(f"[CharacterStore] add_book error: {exc}", file=sys.stderr)
+            raise RepositoryWriteError("add_book", exc) from exc
             return False
 
     def get_books(self) -> list[dict]:
@@ -480,7 +489,7 @@ class CharacterStore:
             ).fetchall()
             return [dict(row) for row in rows]
         except Exception as exc:
-            print(f"[CharacterStore] get_books error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_books", exc) from exc
             return []
 
     def get_book(self, book_id: str) -> dict | None:
@@ -491,20 +500,22 @@ class CharacterStore:
             ).fetchone()
             return dict(row) if row else None
         except Exception as exc:
-            print(f"[CharacterStore] get_book error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_book", exc) from exc
             return None
 
+    @atomic
     def delete_book(self, book_id: str):
         try:
             conn = self._connect()
             conn.execute("DELETE FROM voice_map WHERE book_id = ?", (book_id,))
             conn.execute("DELETE FROM characters WHERE book_id = ?", (book_id,))
             conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[CharacterStore] delete_book error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("delete_book", exc) from exc
 
+    @atomic
     def update_position(self, book_id: str, chapter: int, chunk: int):
         try:
             conn = self._connect()
@@ -512,10 +523,10 @@ class CharacterStore:
                 "UPDATE books SET position = ? WHERE id = ?",
                 (f"{chapter},{chunk}", book_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[CharacterStore] update_position error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("update_position", exc) from exc
 
     def get_position(self, book_id: str) -> tuple[int, int]:
         try:
@@ -528,5 +539,5 @@ class CharacterStore:
                 return (int(parts[0]), int(parts[1])) if len(parts) == 2 else (0, 0)
             return (0, 0)
         except Exception as exc:
-            print(f"[CharacterStore] get_position error: {exc}", file=sys.stderr)
+            raise RepositoryQueryError("get_position", exc) from exc
             return (0, 0)

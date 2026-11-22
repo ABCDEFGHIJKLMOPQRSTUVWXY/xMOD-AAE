@@ -113,7 +113,7 @@ P1 只给现有已持久化结构登记 immutable legacy 修订与切块计划�
 
 ### P1-01 统一连接、仓储错误和事务入口
 
-- 状态：待开始；主责：后端；规模：L；依赖：P0-03、P0-04、P0-05。
+- 状态：完成（2026-11-22，交付 `src/storage/connection.py`、`src/storage/errors.py`、`docs/reports/refactor/P1_WRITE_ENTRYPOINTS.md`、`tests/test_storage_transactions.py`（10 条）；全量 pytest 349 passed）；主责：后端；规模：L；依赖：P0-03、P0-04、P0-05。
 - 范围：`character_engine/character_store.py`、`storage/repository.py`、`storage/migrations.py`。
 - 实施：建立作用域独立连接和事务上下文；统一 WAL/外键/等待配置；事务内仓储方法不自行 commit；写失败向上传递，查询失败不伪装成空列表。过渡包装器保留必要旧调用。
 - 交付：连接工厂、事务 API、仓储写入口清单、故障注入测试。

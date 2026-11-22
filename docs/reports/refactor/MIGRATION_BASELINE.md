@@ -55,7 +55,7 @@ store.db-wal  1,062,992 B      ← 99.6% 的数据在这里
 ```
 
 - `backup_database` 的产物读得到 WAL 哨兵行，且没有 `-wal` 伴生文件；
-- `shutil.copyfile` 的产物**连 books 表都不存在**（整份 schema 都还在 WAL 里），取哨兵行时直接 `no such table: settings`。
+- `shutil.copyfile` 的产物读不到哨兵行；在首次测量时它**连 books 表都不存在**（整份 schema 都还在 WAL 里）。主库文件里已 checkpoint 到哪一步取决于 SQLite 的自动 checkpoint 时机，所以可复现的判据只有一条：**最后一次提交永远缺**。
 
 因此 P0-04 完成条件里的「不使用仅复制运行中 store.db 的方式作为完整备份」不是约定，而是被测试固定住的事实（`test_naive_file_copy_loses_wal_writes`）。
 

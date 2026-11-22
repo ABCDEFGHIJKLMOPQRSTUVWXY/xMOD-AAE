@@ -47,19 +47,6 @@ def _sentinel_present(db_path: str) -> bool:
     return row is not None and row[0] == WAL_SENTINEL_VALUE
 
 
-def _table_names(db_path: str) -> set[str]:
-    conn = sqlite3.connect(db_path)
-    try:
-        return {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-    finally:
-        conn.close()
-
-
 @pytest.fixture()
 def seed(tmp_path):
     db_path = str(tmp_path / "seed.db")
@@ -93,9 +80,8 @@ def test_naive_file_copy_loses_wal_writes(seed):
     assert not _sentinel_present(naive), (
         "只复制 store.db 就丢掉了 WAL 中的提交——这正是不能用复制做备份的原因"
     )
-    assert "books" not in _table_names(naive), (
-        "极端情况下连表都还在 WAL 里：复制出来的文件几乎是空库"
-    )
+    # 主库文件里已 checkpoint 到哪一步取决于时机（SQLite 的自动 checkpoint），
+    # 所以这里不断言「连表都还没有」；确定的是：最后一次提交永远缺。
 
 
 def test_restore_roundtrip_preserves_user_digest(seed):

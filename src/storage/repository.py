@@ -20,6 +20,8 @@ from analysis_pipeline.models import (
     SceneInfo,
     SpeakerAssignment,
 )
+from storage.connection import TransactionalStorage, atomic, get_database
+from storage.errors import RepositoryQueryError, RepositoryWriteError
 
 # 允许 UPDATE 的 characters 列白名单（防注入）
 _CHARACTER_FIELDS = {
@@ -41,40 +43,37 @@ _CHARACTER_FIELDS = {
 }
 
 
-class AnalysisRepository:
+class AnalysisRepository(TransactionalStorage):
+    """V2 仓储。
+
+    连接与事务统一走 storage.connection（P1-01）：连接按线程分配、单条写语句
+    自动提交；需要原子性时用 repo.transaction()，事务内的写方法不再自行提交。
+    """
+
     def __init__(self, db_path: str):
         self.db_path = db_path
-        self._conn: sqlite3.Connection | None = None
+        self._db = get_database(db_path)
 
     def _connect(self) -> sqlite3.Connection:
-        if self._conn is None:
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA foreign_keys=ON")
-        return self._conn
+        return self._db.connection()
 
     def close(self):
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            except Exception:
-                pass
-            self._conn = None
+        self._db.close_all()
 
     def _rows(self, sql: str, params: tuple = ()) -> list[dict]:
+        """查询失败必须抛出：返回空列表会把「库坏了」伪装成「没有数据」。"""
         try:
             conn = self._connect()
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
-        except Exception as exc:
-            print(f"[AnalysisRepository] query error: {exc}", file=sys.stderr)
-            return []
+        except sqlite3.Error as exc:
+            raise RepositoryQueryError(sql, exc) from exc
 
     def _one(self, sql: str, params: tuple = ()) -> dict | None:
         rows = self._rows(sql, params)
         return rows[0] if rows else None
 
     # ── 书籍结构：chapters / segments ─────────────────────────────
+    @atomic
     def sync_book_structure(self, book_id: str, chapters: list[dict]) -> list[int]:
         """持久化章节与段级分段结果（打开书籍时调用）。
 
@@ -226,10 +225,10 @@ class AnalysisRepository:
                         segment_index += 1
                     para_cursor += len(para_text) + 2
 
-            conn.commit()
+            self._commit(conn)
             return chapter_ids
         except Exception:
-            conn.rollback()
+            self._rollback(conn)
             print(
                 f"[AnalysisRepository] sync_book_structure error for {book_id}",
                 file=sys.stderr,
@@ -341,6 +340,7 @@ class AnalysisRepository:
             (book_id, ch_index, para, span),
         )
 
+    @atomic
     def update_segment_attribution(
         self,
         segment_id: int,
@@ -356,13 +356,10 @@ class AnalysisRepository:
                 "speaker_source = ? WHERE id = ?",
                 (speaker_id, scene_id, source, segment_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] update_segment_attribution error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("update_segment_attribution", exc) from exc
 
     # ── characters / aliases ───────────────────────────────────────
     def get_character_by_name(self, book_id: str, name: str) -> dict | None:
@@ -379,6 +376,7 @@ class AnalysisRepository:
             "SELECT * FROM characters WHERE book_id = ? ORDER BY id", (book_id,)
         )
 
+    @atomic
     def get_or_create_character(
         self,
         book_id: str,
@@ -399,13 +397,13 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?, 'active')""",
                 (book_id, name, canonical_name or name, role_type, first_seen),
             )
-            conn.commit()
+            self._commit(conn)
             return cur.lastrowid
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] get_or_create_character error: {exc}", file=sys.stderr)
-            raise
+            self._rollback(conn)
+            raise RepositoryWriteError("get_or_create_character", exc) from exc
 
+    @atomic
     def update_character(self, character_id: int, **fields):
         allowed = {k: v for k, v in fields.items() if k in _CHARACTER_FIELDS}
         if not allowed:
@@ -417,11 +415,12 @@ class AnalysisRepository:
                 f"UPDATE characters SET {assignments} WHERE id = ?",
                 (*allowed.values(), character_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] update_character error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("update_character", exc) from exc
 
+    @atomic
     def add_alias(
         self,
         character_id: int,
@@ -438,10 +437,10 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?)""",
                 (character_id, alias, alias_type, confidence, source),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] add_alias error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("add_alias", exc) from exc
 
     def get_alias(self, book_id: str, alias: str) -> dict | None:
         return self._one(
@@ -462,6 +461,7 @@ class AnalysisRepository:
         )
 
     # ── scenes ─────────────────────────────────────────────────────
+    @atomic
     def save_scene(self, scene: SceneInfo) -> int:
         conn = self._connect()
         try:
@@ -485,12 +485,11 @@ class AnalysisRepository:
                     scene.confidence,
                 ),
             )
-            conn.commit()
+            self._commit(conn)
             return cur.lastrowid
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] save_scene error: {exc}", file=sys.stderr)
-            raise
+            self._rollback(conn)
+            raise RepositoryWriteError("save_scene", exc) from exc
 
     def get_scenes(self, book_id: str) -> list[dict]:
         return self._rows(
@@ -501,6 +500,7 @@ class AnalysisRepository:
         return self._one("SELECT * FROM scenes WHERE id = ?", (scene_id,))
 
     # ── 场景↔角色（§12 Scene.characters，schema v3）─────────────────
+    @atomic
     def replace_scene_characters(
         self, scene_id: int, names: list[str], source: str = "llm"
     ):
@@ -517,14 +517,12 @@ class AnalysisRepository:
                        VALUES (?, ?, ?)""",
                     (scene_id, name, source),
                 )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] replace_scene_characters error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("replace_scene_characters", exc) from exc
 
+    @atomic
     def link_scene_characters(self, scene_id: int, book_id: str):
         """把场景内已能解析的称呼回填 character_id（按 name/canonical 匹配）。
 
@@ -547,13 +545,10 @@ class AnalysisRepository:
                         "UPDATE scene_characters SET character_id = ? WHERE id = ?",
                         (char["id"], row["id"]),
                     )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] link_scene_characters error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("link_scene_characters", exc) from exc
 
     def get_scene_characters(self, scene_id: int) -> list[dict]:
         """场景在场角色；character_id 可能为 NULL（尚未解析的称呼）。"""
@@ -567,6 +562,7 @@ class AnalysisRepository:
             (scene_id,),
         )
 
+    @atomic
     def clear_scene_characters_for_range(
         self, book_id: str, global_start: int, global_end: int
     ):
@@ -580,13 +576,10 @@ class AnalysisRepository:
                    )""",
                 (book_id, global_start, global_end),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_scene_characters_for_range error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_scene_characters_for_range", exc) from exc
 
     def get_scene_by_offset(self, book_id: str, global_offset: int) -> dict | None:
         return self._one(
@@ -597,6 +590,7 @@ class AnalysisRepository:
         )
 
     # ── narrative states ───────────────────────────────────────────
+    @atomic
     def save_narrative_state(self, book_id: str, chunk_id: str, state: NarrativeState):
         payload = json.dumps(
             {
@@ -619,10 +613,10 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?)""",
                 (book_id, chunk_id, state.current_scene_id, state.recent_summary, payload),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] save_narrative_state error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("save_narrative_state", exc) from exc
 
     def get_latest_narrative_state(self, book_id: str) -> dict | None:
         return self._one(
@@ -637,6 +631,7 @@ class AnalysisRepository:
         )
 
     # ── analysis results / processing history ──────────────────────
+    @atomic
     def save_analysis_result(
         self,
         book_id: str,
@@ -667,10 +662,10 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (book_id, chunk_id, version_id, payload, status, confidence),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] save_analysis_result error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("save_analysis_result", exc) from exc
 
     def get_analysis_result(self, book_id: str, chunk_id: str) -> dict | None:
         return self._one(
@@ -678,6 +673,7 @@ class AnalysisRepository:
             (book_id, chunk_id),
         )
 
+    @atomic
     def clear_analysis_result(self, book_id: str, chunk_id: str):
         try:
             conn = self._connect()
@@ -685,14 +681,12 @@ class AnalysisRepository:
                 "DELETE FROM analysis_results WHERE book_id = ? AND chunk_id = ?",
                 (book_id, chunk_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_analysis_result error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_analysis_result", exc) from exc
 
+    @atomic
     def clear_processing_history(self, book_id: str, chunk_id: str):
         try:
             conn = self._connect()
@@ -700,14 +694,12 @@ class AnalysisRepository:
                 "DELETE FROM processing_history WHERE book_id = ? AND chunk_id = ?",
                 (book_id, chunk_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_processing_history error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_processing_history", exc) from exc
 
+    @atomic
     def clear_narrative_state(self, book_id: str, chunk_id: str):
         try:
             conn = self._connect()
@@ -715,14 +707,12 @@ class AnalysisRepository:
                 "DELETE FROM narrative_states WHERE book_id = ? AND chunk_id = ?",
                 (book_id, chunk_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_narrative_state error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_narrative_state", exc) from exc
 
+    @atomic
     def clear_segment_attribution_for_range(
         self, book_id: str, global_start: int, global_end: int
     ):
@@ -738,14 +728,12 @@ class AnalysisRepository:
                    AND (speaker_source IS NULL OR speaker_source != 'manual')""",
                 (book_id, global_start, global_end),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_segment_attribution error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_segment_attribution", exc) from exc
 
+    @atomic
     def clear_scenes_for_range(
         self, book_id: str, global_start: int, global_end: int
     ):
@@ -756,13 +744,10 @@ class AnalysisRepository:
                 "AND start_offset >= ? AND end_offset <= ?",
                 (book_id, global_start, global_end),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] clear_scenes_for_range error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_scenes_for_range", exc) from exc
 
     def get_processed_chunks(self, book_id: str, status: str = "ok") -> set[str]:
         """已分析 chunk 集合（断点续跑用）。
@@ -802,6 +787,7 @@ class AnalysisRepository:
             )
         }
 
+    @atomic
     def start_stage(self, book_id: str, chunk_id: str, stage: str) -> int:
         conn = self._connect()
         try:
@@ -811,13 +797,14 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, 'running')""",
                 (book_id, chunk_id, stage),
             )
-            conn.commit()
+            self._commit(conn)
             return cur.lastrowid
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] start_stage error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("start_stage", exc) from exc
             return -1
 
+    @atomic
     def finish_stage(
         self, history_id: int, status: str = "done", error_message: str = ""
     ):
@@ -828,10 +815,10 @@ class AnalysisRepository:
                 "datetime('now'), error_message = ? WHERE id = ?",
                 (status, error_message, history_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] finish_stage error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("finish_stage", exc) from exc
 
     def get_processing_history(self, book_id: str, chunk_id: str) -> list[dict]:
         return self._rows(
@@ -841,6 +828,7 @@ class AnalysisRepository:
         )
 
     # ── character states / relationships ──────────────────────────
+    @atomic
     def upsert_character_state(
         self,
         character_id: int,
@@ -858,14 +846,12 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?)""",
                 (character_id, scene_id, state_type, state_value, source_segment_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] upsert_character_state error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("upsert_character_state", exc) from exc
 
+    @atomic
     def save_relationship(
         self,
         book_id: str,
@@ -893,13 +879,10 @@ class AnalysisRepository:
                     source_segment_id,
                 ),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] save_relationship error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("save_relationship", exc) from exc
 
     def get_relationships(self, book_id: str) -> list[dict]:
         return self._rows(
@@ -917,6 +900,7 @@ class AnalysisRepository:
         )
 
     # ── memory items ───────────────────────────────────────────────
+    @atomic
     def upsert_memory_item(self, item: MemoryItem):
         try:
             conn = self._connect()
@@ -951,10 +935,10 @@ class AnalysisRepository:
                         item.status,
                     ),
                 )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] upsert_memory_item error: {exc}", file=sys.stderr)
+            self._rollback(conn)
+            raise RepositoryWriteError("upsert_memory_item", exc) from exc
 
     def get_memory_items(
         self, book_id: str, status: str = "", limit: int = 100
@@ -972,6 +956,7 @@ class AnalysisRepository:
         )
 
     # ── analysis versions ──────────────────────────────────────────
+    @atomic
     def create_analysis_version(
         self,
         book_id: str,
@@ -989,12 +974,11 @@ class AnalysisRepository:
                    VALUES (?, ?, ?, ?, ?, 'running')""",
                 (book_id, version_name, model_name, prompt_version, analyzer_version),
             )
-            conn.commit()
+            self._commit(conn)
             return cur.lastrowid
         except Exception as exc:
-            conn.rollback()
-            print(f"[AnalysisRepository] create_analysis_version error: {exc}", file=sys.stderr)
-            raise
+            self._rollback(conn)
+            raise RepositoryWriteError("create_analysis_version", exc) from exc
 
     def get_analysis_versions(self, book_id: str) -> list[dict]:
         return self._rows(
@@ -1002,6 +986,7 @@ class AnalysisRepository:
             (book_id,),
         )
 
+    @atomic
     def set_version_status(self, version_id: int, status: str):
         try:
             conn = self._connect()
@@ -1009,14 +994,12 @@ class AnalysisRepository:
                 "UPDATE analysis_versions SET status = ? WHERE id = ?",
                 (status, version_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] set_version_status error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("set_version_status", exc) from exc
 
+    @atomic
     def set_book_current_version(self, book_id: str, version_id: int):
         try:
             conn = self._connect()
@@ -1024,13 +1007,10 @@ class AnalysisRepository:
                 "UPDATE books SET current_analysis_version_id = ? WHERE id = ?",
                 (version_id, book_id),
             )
-            conn.commit()
+            self._commit(conn)
         except Exception as exc:
-            conn.rollback()
-            print(
-                f"[AnalysisRepository] set_book_current_version error: {exc}",
-                file=sys.stderr,
-            )
+            self._rollback(conn)
+            raise RepositoryWriteError("set_book_current_version", exc) from exc
 
     def get_book_current_version(self, book_id: str) -> dict | None:
         return self._one(
