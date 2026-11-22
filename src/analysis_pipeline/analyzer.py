@@ -4,7 +4,8 @@
 - segment_id 由程序生成并注入对白清单，LLM 禁止发明定位；
 - 复用 V1 LLMAnalyzer 的底层调用（组合注入 callable）：
   JSON 模式 + 4xx 重试 + 解析失败自纠错（一次）；
-- 输出经最小结构归一（伪造 segment_id 过滤），完整校验由 validator（M6）承担。
+- 输出经最小结构归一；**清单外的 segment_id 保留并标记 invented**（P1-03），
+  由 validator 判为硬失败——先过滤再宣称「完整覆盖」会掩盖模型错误。
 """
 from __future__ import annotations
 
@@ -172,18 +173,22 @@ class Analyzer:
         return self._normalize(result, {s["segment_id"] for s in segment_list})
 
     def _normalize(self, raw: dict, known_segment_ids: set[str]) -> dict:
-        """最小结构归一：只保留已知 segment_id 的对白，类型兜底。"""
+        """最小结构归一：类型兜底，**不丢弃**清单外的 segment_id。
+
+        伪造 ID 保留在候选里并标记 invented，交给 validator 判硬失败；
+        提前丢掉它会让「覆盖缺失」掩盖真正的原因（P1-03）。
+        """
         dialogues: list[dict] = []
         for item in raw.get("dialogues", []) or []:
             if not isinstance(item, dict):
                 continue
             segment_id = str(item.get("segment_id", ""))
-            if segment_id not in known_segment_ids:
+            invented = segment_id not in known_segment_ids
+            if invented:
                 print(
-                    f"[Analyzer] drop invented segment_id: {segment_id!r}",
+                    f"[Analyzer] invented segment_id kept for validation: {segment_id!r}",
                     file=__import__("sys").stderr,
                 )
-                continue
             dialogues.append(
                 {
                     "segment_id": segment_id,
@@ -192,6 +197,7 @@ class Analyzer:
                     "confidence": _as_float(item.get("confidence")),
                     "tone": str(item.get("tone", "")),
                     "text": str(item.get("text", "")),
+                    "invented": invented,
                 }
             )
 

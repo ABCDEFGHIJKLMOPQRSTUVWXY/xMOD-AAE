@@ -213,6 +213,46 @@ class CharacterResolver:
 
         return None, ""
 
+    def preview(
+        self,
+        speaker_name: str,
+        new_characters: list[NewCharacter] | None = None,
+        confidence: float = 1.0,
+        context: ResolutionContext | None = None,
+    ) -> tuple[int | None, str, bool, str]:
+        """只做匹配，**不建角色、不改 canonical、不写 alias**（P1-03）。
+
+        返回 (character_id, canonical_name, needs_creation, reason)。
+        needs_creation=True 表示发布阶段才应该真正创建这个角色。
+        """
+        name = (speaker_name or "").strip()
+        context = context or ResolutionContext.empty()
+
+        if name in _NON_ENTITY_NAMES:
+            cid, canonical = self._resolve_pronoun(name, context)
+            return cid, canonical, False, "pronoun"
+
+        matched = self._match_exact(name)
+        if matched is not None:
+            return matched[0], matched[1], False, "matched"
+
+        if is_title(name):
+            cid, canonical, found = self._match_title(name, context)
+            if found:
+                return cid, canonical, False, "title"
+            return None, "", False, "unresolved"
+
+        declared = next(
+            (n for n in (new_characters or []) if n.name == name), None
+        )
+        if declared is not None:
+            return None, name, True, "declared-new"
+
+        if is_full_name(name) and confidence >= self.create_threshold:
+            return None, name, True, "full-name-new"
+
+        return None, "", False, "unresolved"
+
     # ── 各阶段匹配 ─────────────────────────────────────────────────
     def _match_exact(self, name: str) -> tuple[int, str] | None:
         alias_row = self.repo.get_alias(self.book_id, name)

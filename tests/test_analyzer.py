@@ -103,10 +103,13 @@ def test_analyze_chunk_normalizes_result(monkeypatch):
     assert result is not None
     assert result["block_summary"] == "归乡"
     assert result["scenes"][0]["location"] == "村口"
-    # 伪造 segment_id 被过滤，只保留清单内的
-    assert len(result["dialogues"]) == 1
+    # 伪造 segment_id 保留并标记 invented，交给 validator 判硬失败（P1-03）
+    assert len(result["dialogues"]) == 2
     assert result["dialogues"][0]["speaker_name"] == "张三"
     assert result["dialogues"][0]["confidence"] == 0.95
+    assert result["dialogues"][0]["invented"] is False
+    assert result["dialogues"][1]["segment_id"] == "seg_invented"
+    assert result["dialogues"][1]["invented"] is True
     assert result["events"] == ["李耀归来"]
     assert calls[0]["url"] == "http://localhost:11434/api/chat"
 

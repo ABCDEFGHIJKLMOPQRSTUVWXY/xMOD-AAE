@@ -11,6 +11,11 @@ from dataclasses import dataclass, replace
 
 from analysis_pipeline import scene_detector
 from analysis_pipeline.analyzer import Analyzer
+from analysis_pipeline.candidates import (
+    PreparedChunk,
+    ResolutionPreview,
+    StageRecord,
+)
 from analysis_pipeline.chunk_builder import ParagraphUnit, build_chunks
 from analysis_pipeline.models import (
     AnalysisChunk,
@@ -23,6 +28,8 @@ from analysis_pipeline.resolution import (
     CharacterResolver,
     ResolutionContext,
 )
+from analysis_pipeline.state_manager import StateManager
+from analysis_pipeline.validator import ValidationResult, Validator
 from storage.repository import AnalysisRepository
 
 _UNKNOWN_NAMES = {"", "未知", "unknown", "none", "narrator", "旁白"}
@@ -130,136 +137,208 @@ class AnalysisPipeline:
         return chunks
 
     # ── M4：单个 Chunk 的端到端分析 ────────────────────────────────
-    def run_chunk(
-        self,
-        chunk: AnalysisChunk,
-        context,
-        version_id: int | None = None,
-    ) -> AnalysisResult:
-        """analyzer → resolution → 落库（segments/analysis_results/处理历史）。
+    def compute_chunk(self, chunk: AnalysisChunk, context) -> PreparedChunk:
+        """调模型 + 解析 + 预览角色 + 校验；**不写任何表**（P1-03）。
 
-        处理历史记录 analyze / resolve 两个 stage；失败时抛异常，
-        由 analysis_service 统一记录 failed。
+        唯一的副作用是 LLM 调用本身；它发生在任何事务之外。
         """
         book_id = chunk.book_id
-        h_analyze = self.repo.start_stage(book_id, chunk.chunk_id, "analyze")
-        try:
-            paragraphs = self._chunk_paragraphs(book_id, chunk)
-            marked_text, dialogue_list = build_marked_text(
-                chunk.text, paragraphs
-            )
-            segment_list = [
-                {"segment_id": d.segment_id, "text": d.text}
-                for d in dialogue_list
-            ]
-            # 人工指定角色：注入提示词（LLM 必须保持），且后续不覆盖
-            manual = self._manual_attributions(book_id, chunk)
-            if manual:
-                context = replace(context, manual_attributions=manual)
-            raw = self.analyzer.analyze_chunk(
-                context, marked_text, segment_list
-            )
-            self.repo.finish_stage(h_analyze, "done")
-        except Exception as exc:
-            self.repo.finish_stage(h_analyze, "failed", str(exc))
-            raise
+        stages: list[StageRecord] = []
+        issues: list[str] = []
+
+        paragraphs = self._chunk_paragraphs(book_id, chunk)
+        marked_text, dialogue_list = build_marked_text(chunk.text, paragraphs)
+        segment_list = [
+            {"segment_id": d.segment_id, "text": d.text} for d in dialogue_list
+        ]
+        # 人工指定角色：注入提示词（LLM 必须保持），且后续不覆盖
+        manual = self._manual_attributions(book_id, chunk)
+        if manual:
+            context = replace(context, manual_attributions=manual)
+
+        raw = self.analyzer.analyze_chunk(context, marked_text, segment_list)
+        stages.append(StageRecord("analyze"))
 
         result = self._parse_result(chunk, raw, dialogue_list)
-        h_resolve = self.repo.start_stage(book_id, chunk.chunk_id, "resolve")
-        try:
-            resolver = CharacterResolver(
-                self.repo,
-                book_id,
-                create_threshold=self.create_threshold,
+        resolver = CharacterResolver(
+            self.repo, book_id, create_threshold=self.create_threshold
+        )
+        res_ctx = self._build_resolution_context(chunk, context)
+
+        previews: list[ResolutionPreview] = []
+        for assignment in result.dialogues:
+            seg_row = self.repo.resolve_segment(book_id, assignment.segment_id)
+            if seg_row is None:
+                previews.append(
+                    ResolutionPreview(
+                        segment_id=assignment.segment_id,
+                        speaker_name=assignment.speaker_name,
+                        confidence=assignment.confidence,
+                        reason="missing_segment",
+                    )
+                )
+                continue
+            if (seg_row.get("speaker_source") or "") == "manual":
+                previews.append(
+                    ResolutionPreview(
+                        segment_id=assignment.segment_id,
+                        speaker_name=assignment.speaker_name,
+                        confidence=assignment.confidence,
+                        skipped_manual=True,
+                        reason="manual",
+                    )
+                )
+                continue
+            cid, canonical, needs_creation, reason = resolver.preview(
+                assignment.speaker_name,
+                result.new_characters,
+                confidence=assignment.confidence,
+                context=res_ctx,
             )
-            res_ctx = self._build_resolution_context(chunk, context)
-            scene_id_for_chunk: int | None = None
-            for scene in result.scenes:
-                scene.book_id = book_id
-                scene.chapter_id = chunk.chapter_id
-                scene.chapter_index = chunk.chapter_index
-                scene.scene_id = self.repo.save_scene(scene)
-                if scene.scene_id is not None:
-                    # §12 Scene.characters：LLM 给出的在场角色落库，
-                    # 并在本 chunk 归属完成后回填 character_id。
-                    self.repo.replace_scene_characters(
-                        scene.scene_id, list(scene.characters or [])
-                    )
-
-            for assignment in result.dialogues:
-                seg_row = self.repo.resolve_segment(book_id, assignment.segment_id)
-                if seg_row is None:
-                    continue
-                if (seg_row.get("speaker_source") or "") == "manual":
-                    # 人工指定归属：不覆盖（场景仍可更新）
-                    continue
-                cid, _canonical = resolver.resolve(
-                    assignment.speaker_name,
-                    result.new_characters,
-                    first_seen=str(chunk.sequence),
-                    confidence=assignment.confidence,
-                    context=res_ctx,
-                )
+            if cid is not None:
+                # 已存在的角色可以在候选阶段就回填 ID；新建必须留到发布
                 assignment.speaker_id = cid
-                # 场景按 chunk 起点查询即可（同一 chunk 内恒定），避免逐句查询
-                if scene_id_for_chunk is None:
-                    scene_row = self.repo.get_scene_by_offset(
-                        book_id, seg_row["global_start"]
-                    )
-                    if scene_row is not None:
-                        scene_id_for_chunk = scene_row["id"]
-                # cid 为 None 时也写：本 chunk 的分析结论是「无法归属」，
-                # 必须覆盖该段上一轮的旧值，否则会残留错误的说话人。
-                self.repo.update_segment_attribution(
-                    seg_row["id"], cid, scene_id_for_chunk
+            previews.append(
+                ResolutionPreview(
+                    segment_id=assignment.segment_id,
+                    speaker_name=assignment.speaker_name,
+                    confidence=assignment.confidence,
+                    character_id=cid,
+                    canonical_name=canonical,
+                    needs_creation=needs_creation,
+                    reason=reason,
                 )
-            self.repo.finish_stage(h_resolve, "done")
-        except Exception as exc:
-            self.repo.finish_stage(h_resolve, "failed", str(exc))
-            raise
+            )
+        stages.append(StageRecord("resolve"))
 
-        # 归属完成后回填场景在场角色的 character_id（新建角色此刻已入库）
+        scenes: list[SceneInfo] = []
         for scene in result.scenes:
-            if scene.scene_id is not None:
-                self.repo.link_scene_characters(scene.scene_id, book_id)
+            scene.book_id = book_id
+            scene.chapter_id = chunk.chapter_id
+            scene.chapter_index = chunk.chapter_index
+            scenes.append(scene)
 
-        # ── M6：Validation（结果已解析/归属，定级后落库）────────────
-        from analysis_pipeline.validator import Validator
+        prepared = PreparedChunk(
+            chunk_id=chunk.chunk_id,
+            book_id=book_id,
+            sequence=chunk.sequence,
+            candidate=result,
+            raw=raw,
+            validation=ValidationResult(),
+            previews=previews,
+            scenes=scenes,
+            stages=stages,
+            issues=issues,
+            resolution_context=res_ctx,
+            chunk=chunk,
+            context=context,
+        )
 
-        h_validate = self.repo.start_stage(book_id, chunk.chunk_id, "validate")
         validation = Validator(
             self.repo, book_id, confidence_threshold=self.create_threshold
         ).validate(
             {d.segment_id for d in dialogue_list},
             raw,
             result,
+            planned_new_names=prepared.planned_new_names(),
         )
-        if validation.ok:
-            self.repo.finish_stage(h_validate, "done")
-        else:
-            self.repo.finish_stage(
-                h_validate,
-                "failed" if validation.failed else "done",
+        prepared.validation = validation
+        if validation.issues:
+            prepared.issues.extend(validation.issues)
+        prepared.stages.append(
+            StageRecord(
+                "validate",
+                status="failed" if validation.failed else "done",
                 error_message="; ".join(validation.issues[:20]),
             )
+        )
+        return prepared
+
+    def publish_chunk(
+        self, prepared: PreparedChunk, version_id: int | None = None
+    ) -> AnalysisResult:
+        """把候选落库（P1-06 会把这一步收敛成仓储的单块发布接口）。"""
+        book_id = prepared.book_id
+        chunk = prepared.chunk
+        result = prepared.candidate
+
+        for stage in prepared.stages:
+            handle = self.repo.start_stage(book_id, prepared.chunk_id, stage.stage)
+            self.repo.finish_stage(handle, stage.status, stage.error_message)
+
+        for scene in prepared.scenes:
+            scene.scene_id = self.repo.save_scene(scene)
+            if scene.scene_id is not None:
+                # §12 Scene.characters：LLM 给出的在场角色落库，
+                # 并在本 chunk 归属完成后回填 character_id。
+                self.repo.replace_scene_characters(
+                    scene.scene_id, list(scene.characters or [])
+                )
+
+        resolver = CharacterResolver(
+            self.repo, book_id, create_threshold=self.create_threshold
+        )
+        scene_id_for_chunk: int | None = None
+        for preview in prepared.publishable_attributions():
+            seg_row = self.repo.resolve_segment(book_id, preview.segment_id)
+            if seg_row is None:
+                continue
+            cid = preview.character_id
+            if cid is None:
+                # 正式角色 ID 在这里才分配
+                cid, _canonical = resolver.resolve(
+                    preview.speaker_name,
+                    result.new_characters,
+                    first_seen=str(prepared.sequence),
+                    confidence=preview.confidence,
+                    context=prepared.resolution_context,
+                )
+            if scene_id_for_chunk is None:
+                scene_row = self.repo.get_scene_by_offset(
+                    book_id, seg_row["global_start"]
+                )
+                if scene_row is not None:
+                    scene_id_for_chunk = scene_row["id"]
+            # cid 为 None 时也写：本 chunk 的结论是「无法归属」，
+            # 必须覆盖该段上一轮的旧值，否则会残留错误的说话人。
+            self.repo.update_segment_attribution(
+                seg_row["id"], cid, scene_id_for_chunk
+            )
+
+        for scene in prepared.scenes:
+            if scene.scene_id is not None:
+                self.repo.link_scene_characters(scene.scene_id, book_id)
+
         self.repo.save_analysis_result(
             book_id,
-            chunk.chunk_id,
+            prepared.chunk_id,
             result,
-            status=validation.status,
-            confidence=validation.confidence,
+            status=prepared.validation.status,
+            confidence=prepared.validation.confidence,
             version_id=version_id,
         )
 
-        # ── M7：Narrative State（更新 + 落库 + Knowledge Base）──────
-        from analysis_pipeline.state_manager import StateManager
-
         state_manager = StateManager(self.repo, book_id)
         state_manager.apply_result_to_kb(chunk, result)
-        new_state = state_manager.update(chunk, context, result)
-        state_manager.persist(chunk.chunk_id, new_state)
+        new_state = state_manager.update(chunk, prepared.context, result)
+        state_manager.persist(prepared.chunk_id, new_state)
 
         return result
+
+    def run_chunk(
+        self,
+        chunk: AnalysisChunk,
+        context,
+        version_id: int | None = None,
+    ) -> AnalysisResult:
+        """compute + publish：先算候选（零写入），再落库。"""
+        try:
+            prepared = self.compute_chunk(chunk, context)
+        except Exception as exc:
+            handle = self.repo.start_stage(chunk.book_id, chunk.chunk_id, "analyze")
+            self.repo.finish_stage(handle, "failed", str(exc))
+            raise
+        return self.publish_chunk(prepared, version_id)
 
     def _build_resolution_context(
         self, chunk: AnalysisChunk, context

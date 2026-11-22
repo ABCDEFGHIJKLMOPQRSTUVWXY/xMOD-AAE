@@ -57,8 +57,15 @@ class Validator:
         known_segment_ids: set[str],
         raw: dict | None,
         result: AnalysisResult,
+        planned_new_names: set[str] | None = None,
     ) -> ValidationResult:
-        """对单个 chunk 的分析结果执行五级校验。"""
+        """对单个 chunk 的分析结果执行五级校验。
+
+        planned_new_names：发布阶段才会创建的角色名（P1-03 的候选阶段）。它们
+        此刻还没有 character_id，但不算「未归属」，否则新建角色会把整块拖进
+        low_confidence。
+        """
+        planned_new_names = planned_new_names or set()
         issues: list[str] = []
         hard_failed = False
 
@@ -125,6 +132,10 @@ class Validator:
         total = max(len(result.dialogues), 1)
         for assignment in result.dialogues:
             if assignment.speaker_id is None:
+                if assignment.speaker_name in planned_new_names:
+                    if assignment.confidence < self.confidence_threshold:
+                        low_conf += 1
+                    continue
                 unresolved += 1
                 name = assignment.speaker_name
                 if is_full_name(name) and assignment.confidence < self.confidence_threshold:

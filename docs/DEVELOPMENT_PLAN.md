@@ -129,7 +129,7 @@ P1 只给现有已持久化结构登记 immutable legacy 修订与切块计划�
 
 ### P1-03 将解析、身份消歧与校验改为无副作用候选计算
 
-- 状态：待开始；主责：后端；规模：L；依赖：P0-03、P0-04、P0-05。
+- 状态：完成（2026-11-22，`compute_chunk`/`publish_chunk` 拆分 + `src/analysis_pipeline/candidates.py` + `CharacterResolver.preview`；analyzer 不再丢弃伪造 segment_id，改为保留并标记 invented 交 validator 判失败；交付 `tests/test_candidates.py`（6 条））；主责：后端；规模：L；依赖：P0-03、P0-04、P0-05。
 - 范围：`analyzer.py`、`resolution.py`、`validator.py`、`state_manager.py`、`pipeline.py`。
 - 实施：返回 CandidateResult/ChangeSet；临时角色引用在发布时分配正式 ID；校验重复/缺失/伪造对白 ID、类型、身份和来源；允许未知；保留原始候选供诊断，不能先过滤错误再宣称完整覆盖。
 - 交付：候选/验证模型、明确的 low_confidence 发布规则和无数据库变更断言。
