@@ -205,7 +205,7 @@ M1 验收：候选计算、持久任务、人工覆盖与原子提交联通；�
 
 ### P2-05 实现按书、修订、计划和进度约束的检索
 
-- 状态：待开始；主责：后端；规模：L；依赖：P2-03、P2-04、P1-06。
+- 状态：完成（2026-11-22，迁移 v10 给 characters/character_aliases/relationships/memory_items 补来源位置并做可确定的回填；新增 `src/analysis_pipeline/retrieval.py`（`RetrievalScope` 四维必填 + `ScopedRetrieval`），`MemoryManager.retrieve` 改为强制收 scope 且只经 ScopedRetrieval 取知识；发布路径把 revision/plan/attempt/章节写进记忆与关系来源；交付 `tests/test_retrieval_scope.py`（7 条泄漏样本）与重写的 `tests/test_memory_manager.py`（10 条）。规则：角色/别名按首次出现章截断（pinned 例外）；记忆/关系额外 JOIN `effective_chunk_results` 比对 (revision, plan, attempt)，换计划、重新发布、失败未发布、无来源的旧知识都不再注入；缺失 scope 抛 `ScopeError`，不退回全库查询）；主责：后端；规模：L；依赖：P2-03、P2-04、P1-06。
 - 范围：`memory_manager.py`、最近说话人、角色/别名/摘要查询。
 - 实施：查询接口强制范围参数；只取目标计划有效前缀或固定可验证基线；来源随有效结果失效；名字/别名/关键词检索、去重、排序和限额注入，不增加向量服务。
 - 交付：统一检索服务、来源记录、跨书/未来信息泄漏样本。

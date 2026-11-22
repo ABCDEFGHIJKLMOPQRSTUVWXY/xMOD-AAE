@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 9
+CURRENT_VERSION = 10
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -390,6 +390,56 @@ CREATE INDEX IF NOT EXISTS idx_revision_segment_map_to
     ON revision_segment_map(book_id, to_revision_id, to_chapter);
 """
 
+
+# v10：知识来源位置（P2-05）。
+# 检索要按「章节/块进度」截断，但 characters/character_aliases/relationships/
+# memory_items 原本都没有位置列。这里补来源，并从现有数据能确定的部分回填：
+# 角色 = 首次说话的章；别名 = 所属角色的首次章；关系 = 证据段的章。
+# memory_items 拿不到精确来源（legacy 无 chunk 归属），只回填 last_used_chunk，
+# revision/plan/chunk_id 留空 —— 这类旧知识默认不进新分析的检索上下文。
+_V10_COLUMNS: list[tuple[str, str, str]] = [
+    ("characters", "first_seen_chapter", "ALTER TABLE characters ADD COLUMN first_seen_chapter INTEGER"),
+    ("character_aliases", "first_seen_chapter", "ALTER TABLE character_aliases ADD COLUMN first_seen_chapter INTEGER"),
+    ("relationships", "first_seen_chapter", "ALTER TABLE relationships ADD COLUMN first_seen_chapter INTEGER"),
+    ("relationships", "source_revision_id", "ALTER TABLE relationships ADD COLUMN source_revision_id TEXT"),
+    ("relationships", "source_chunk_plan_id", "ALTER TABLE relationships ADD COLUMN source_chunk_plan_id TEXT"),
+    ("relationships", "source_attempt_id", "ALTER TABLE relationships ADD COLUMN source_attempt_id INTEGER"),
+    ("memory_items", "source_chapter", "ALTER TABLE memory_items ADD COLUMN source_chapter INTEGER"),
+    ("memory_items", "source_chunk_sequence", "ALTER TABLE memory_items ADD COLUMN source_chunk_sequence INTEGER"),
+    ("memory_items", "source_chunk_id", "ALTER TABLE memory_items ADD COLUMN source_chunk_id TEXT"),
+    ("memory_items", "source_revision_id", "ALTER TABLE memory_items ADD COLUMN source_revision_id TEXT"),
+    ("memory_items", "source_chunk_plan_id", "ALTER TABLE memory_items ADD COLUMN source_chunk_plan_id TEXT"),
+    ("memory_items", "source_attempt_id", "ALTER TABLE memory_items ADD COLUMN source_attempt_id INTEGER"),
+]
+
+_V10_BACKFILL = """
+UPDATE characters SET first_seen_chapter = (
+    SELECT MIN(c.chapter_index) FROM segments s
+    JOIN chapters c ON c.id = s.chapter_id
+    WHERE s.speaker_id = characters.id
+)
+WHERE first_seen_chapter IS NULL
+  AND EXISTS (
+    SELECT 1 FROM segments s WHERE s.speaker_id = characters.id
+);
+
+UPDATE character_aliases SET first_seen_chapter = (
+    SELECT first_seen_chapter FROM characters
+    WHERE characters.id = character_aliases.character_id
+)
+WHERE first_seen_chapter IS NULL;
+
+UPDATE relationships SET first_seen_chapter = (
+    SELECT c.chapter_index FROM segments s
+    JOIN chapters c ON c.id = s.chapter_id
+    WHERE s.id = relationships.source_segment_id
+)
+WHERE first_seen_chapter IS NULL AND source_segment_id IS NOT NULL;
+
+UPDATE memory_items SET source_chunk_sequence = last_used_chunk
+WHERE source_chunk_sequence IS NULL AND last_used_chunk > 0;
+"""
+
 # v9：attempt 记录本次请求的预算明细与估算/实测 token（P2-04）。
 _ATTEMPT_COLUMNS: list[tuple[str, str, str]] = [
     (
@@ -550,6 +600,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v8(conn)
     if version < 9:
         _migrate_v9(conn)
+    if version < 10:
+        _migrate_v10(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -565,6 +617,15 @@ def _migrate_v7(conn: sqlite3.Connection) -> int:
     """规范修订结构、映射结果、待确认队列与人工覆盖绑定（P2-02）。"""
     conn.executescript(_V7_TABLES)
     conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+
+
+def _migrate_v10(conn: sqlite3.Connection) -> int:
+    """知识来源位置列 + 可确定的回填（P2-05）。"""
+    for table, column, ddl in _V10_COLUMNS:
+        _ensure_column(conn, table, column, ddl)
+    conn.executescript(_V10_BACKFILL)
+    conn.execute("PRAGMA user_version = 10")
     conn.commit()
 
 

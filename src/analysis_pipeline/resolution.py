@@ -169,12 +169,15 @@ class CharacterResolver:
         first_seen: str = "",
         confidence: float = 1.0,
         context: ResolutionContext | None = None,
+        first_seen_chapter: int | None = None,
     ) -> tuple[int | None, str]:
         """解析说话人 → (character_id, canonical_name)；无法可靠判断 → (None, "")。
 
         解析顺序（§11.3）：alias/称呼精确匹配 → 当前 Scene/最近 Context →
         声明的新角色 → 全名且置信度达标才新建；否则 unresolved。
         """
+        # 本 chunk 的章节位置：新建角色/别名时记来源（P2-05 按进度检索）。
+        self.first_seen_chapter = first_seen_chapter
         name = (speaker_name or "").strip()
         if name in _NON_ENTITY_NAMES:
             return self._resolve_pronoun(name, context)
@@ -203,7 +206,14 @@ class CharacterResolver:
                 name, role_type=declared.role_type, first_seen=first_seen
             )
             for alias in declared.aliases:
-                self.repo.add_alias(cid, alias, "nickname", 0.8, "llm")
+                self.repo.add_alias(
+                    cid,
+                    alias,
+                    "nickname",
+                    0.8,
+                    "llm",
+                    first_seen_chapter=getattr(self, "first_seen_chapter", None),
+                )
             return cid, name
 
         # 4) 全名且置信度达标才新建（无法可靠判断 → unresolved）
@@ -338,6 +348,7 @@ class CharacterResolver:
             canonical_name=name,
             role_type=role_type,
             first_seen=first_seen,
+            first_seen_chapter=getattr(self, "first_seen_chapter", None),
         )
 
     def _promote_canonical(self, cid: int, current_canonical: str, alias: str) -> str:
@@ -347,5 +358,12 @@ class CharacterResolver:
         chosen = select_canonical([current_canonical, alias])
         if chosen and chosen != current_canonical:
             self.repo.update_character(cid, canonical_name=chosen)
-            self.repo.add_alias(cid, current_canonical, "nickname", 0.8, "promotion")
+            self.repo.add_alias(
+                cid,
+                current_canonical,
+                "nickname",
+                0.8,
+                "promotion",
+                first_seen_chapter=getattr(self, "first_seen_chapter", None),
+            )
         return chosen or current_canonical

@@ -16,6 +16,7 @@ from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, make_ll
 from analysis_pipeline.context_builder import ContextBuilder
 from analysis_pipeline.models import NarrativeState
 from analysis_pipeline.pipeline import AnalysisPipeline
+from analysis_pipeline.retrieval import RetrievalScope
 from character_engine.character_store import CharacterStore
 from character_engine.llm_analyzer import CharacterProfile
 from storage.repository import AnalysisRepository
@@ -216,6 +217,7 @@ class AnalysisService:
         # 新的 chunk_plan_id，旧结果不能按旧计划复用（复用规则在 P2-06）。
         identity = self.repo.get_book_identity(book_id) or {}
         revision_id = identity.get("current_revision_id")
+        current_plan_id = identity.get("current_chunk_plan_id")
         if revision_id and getattr(self, "plan_config", None):
             self.repo.ensure_chunk_plan(book_id, revision_id, self.plan_config)
         chunks = self.pipeline.build_chunks(book_id)
@@ -251,7 +253,20 @@ class AnalysisService:
             state = self._load_narrative_state(book_id)
             active_scene = self._load_active_scene(book_id)
             active_chars = self._load_active_characters(book_id, state)
-            memory = memory_manager.retrieve(chunk, state, active_chars)
+            # P2-05：检索必须带范围（书/修订/计划/进度），缺失直接报错，
+            # 不退回全库查询。
+            memory = memory_manager.retrieve(
+                chunk,
+                state,
+                active_chars,
+                RetrievalScope(
+                    book_id=book_id,
+                    revision_id=revision_id or "",
+                    chunk_plan_id=current_plan_id or "",
+                    chapter_index=chunk.chapter_index,
+                    chunk_sequence=chunk.sequence,
+                ),
+            )
             context = self.context_builder.build(
                 chunks,
                 idx,
@@ -397,6 +412,9 @@ class AnalysisService:
             active_character_limit=self.active_character_limit,
             wake_window=self.memory_wake_window,
         )
+        identity = self.repo.get_book_identity(book_id) or {}
+        revision_id = identity.get("current_revision_id")
+        current_plan_id = identity.get("current_chunk_plan_id")
         reanalyzed: list[str] = []
         for idx, chunk in enumerate(chunks):
             if chunk.chunk_id not in targets:
@@ -409,7 +427,18 @@ class AnalysisService:
             state = self._load_narrative_state_before(book_id, chunk)
             active_scene = self._load_active_scene_by_state(book_id, state)
             active_chars = self._load_active_characters(book_id, state)
-            memory = memory_manager.retrieve(chunk, state, active_chars)
+            memory = memory_manager.retrieve(
+                chunk,
+                state,
+                active_chars,
+                RetrievalScope(
+                    book_id=book_id,
+                    revision_id=revision_id or "",
+                    chunk_plan_id=current_plan_id or "",
+                    chapter_index=chunk.chapter_index,
+                    chunk_sequence=chunk.sequence,
+                ),
+            )
             context = self.context_builder.build(
                 chunks,
                 idx,

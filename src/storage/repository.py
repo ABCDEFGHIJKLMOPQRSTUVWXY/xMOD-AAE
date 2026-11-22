@@ -391,6 +391,7 @@ class AnalysisRepository(TransactionalStorage):
         canonical_name: str = "",
         role_type: str = "未知",
         first_seen: str = "",
+        first_seen_chapter: int | None = None,
     ) -> int:
         """按名字（name 或 canonical_name）查找角色，找不到则创建并返回 id。"""
         existing = self.get_character_by_name(book_id, name)
@@ -400,9 +401,17 @@ class AnalysisRepository(TransactionalStorage):
         try:
             cur = conn.execute(
                 """INSERT INTO characters
-                   (book_id, name, canonical_name, role_type, first_seen, status)
-                   VALUES (?, ?, ?, ?, ?, 'active')""",
-                (book_id, name, canonical_name or name, role_type, first_seen),
+                   (book_id, name, canonical_name, role_type, first_seen, status,
+                    first_seen_chapter)
+                   VALUES (?, ?, ?, ?, ?, 'active', ?)""",
+                (
+                    book_id,
+                    name,
+                    canonical_name or name,
+                    role_type,
+                    first_seen,
+                    first_seen_chapter,
+                ),
             )
             self._commit(conn)
             return cur.lastrowid
@@ -435,14 +444,23 @@ class AnalysisRepository(TransactionalStorage):
         alias_type: str = "nickname",
         confidence: float = 0.0,
         source: str = "",
+        first_seen_chapter: int | None = None,
     ):
         try:
             conn = self._connect()
             conn.execute(
                 """INSERT OR IGNORE INTO character_aliases
-                   (character_id, alias, alias_type, confidence, source)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (character_id, alias, alias_type, confidence, source),
+                   (character_id, alias, alias_type, confidence, source,
+                    first_seen_chapter)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    character_id,
+                    alias,
+                    alias_type,
+                    confidence,
+                    source,
+                    first_seen_chapter,
+                ),
             )
             self._commit(conn)
         except Exception as exc:
@@ -870,14 +888,20 @@ class AnalysisRepository(TransactionalStorage):
         status: str,
         confidence: float,
         source_segment_id: int | None,
+        first_seen_chapter: int | None = None,
+        source_revision_id: str = "",
+        source_chunk_plan_id: str = "",
+        source_attempt_id: int | None = None,
     ):
         try:
             conn = self._connect()
             conn.execute(
                 """INSERT INTO relationships
                    (book_id, character_a, character_b, relationship_type,
-                    status, confidence, source_segment_id, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                    status, confidence, source_segment_id, updated_at,
+                    first_seen_chapter, source_revision_id,
+                    source_chunk_plan_id, source_attempt_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?)""",
                 (
                     book_id,
                     character_a,
@@ -886,6 +910,10 @@ class AnalysisRepository(TransactionalStorage):
                     status,
                     confidence,
                     source_segment_id,
+                    first_seen_chapter,
+                    source_revision_id,
+                    source_chunk_plan_id,
+                    source_attempt_id,
                 ),
             )
             self._commit(conn)
@@ -916,7 +944,10 @@ class AnalysisRepository(TransactionalStorage):
             if item.item_id:
                 conn.execute(
                     """UPDATE memory_items SET item_type = ?, entity_id = ?,
-                       content = ?, priority = ?, last_used_chunk = ?, status = ?
+                       content = ?, priority = ?, last_used_chunk = ?, status = ?,
+                       source_chapter = ?, source_chunk_sequence = ?,
+                       source_chunk_id = ?, source_revision_id = ?,
+                       source_chunk_plan_id = ?, source_attempt_id = ?
                        WHERE id = ?""",
                     (
                         item.item_type,
@@ -925,6 +956,12 @@ class AnalysisRepository(TransactionalStorage):
                         item.priority,
                         item.last_used_chunk,
                         item.status,
+                        item.source_chapter,
+                        item.source_chunk_sequence,
+                        item.source_chunk_id,
+                        item.source_revision_id,
+                        item.source_chunk_plan_id,
+                        item.source_attempt_id,
                         item.item_id,
                     ),
                 )
@@ -932,8 +969,11 @@ class AnalysisRepository(TransactionalStorage):
                 conn.execute(
                     """INSERT INTO memory_items
                        (book_id, item_type, entity_id, content, priority,
-                        last_used_chunk, status)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        last_used_chunk, status, source_chapter,
+                        source_chunk_sequence, source_chunk_id,
+                        source_revision_id, source_chunk_plan_id,
+                        source_attempt_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         item.book_id,
                         item.item_type,
@@ -942,6 +982,12 @@ class AnalysisRepository(TransactionalStorage):
                         item.priority,
                         item.last_used_chunk,
                         item.status,
+                        item.source_chapter,
+                        item.source_chunk_sequence,
+                        item.source_chunk_id,
+                        item.source_revision_id,
+                        item.source_chunk_plan_id,
+                        item.source_attempt_id,
                     ),
                 )
             self._commit(conn)

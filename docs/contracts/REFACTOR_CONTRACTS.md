@@ -86,6 +86,13 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **计划指纹**：`plan_config` 覆盖 model / prompt_version / analyzer_version / 三个切块尺寸 / overlap / budget / output_reserve / token_per_char / active_character_limit。`config_hash` 相同才复用同一 `chunk_plan_id`；任一变化即新计划（复用判定在 P2-06）。
 - **估算与实测分开**：attempt 的 `budget_json` 里 `estimated_prompt_tokens` 是组装后的估算，`actual_usage` 只在网关真的返回 usage 时填写（云端 `usage` / Ollama `prompt_eval_count`），否则为 null。两种数字不得互相替代。
 
+### 2.4 检索范围与来源（P2-05）
+
+- **范围四维必填**：`RetrievalScope(book_id, revision_id, chunk_plan_id, chapter_index, chunk_sequence)`。缺任一必填字段抛 `ScopeError`；不存在「省略即全书」的兜底。
+- **角色与别名按位置截断**：`characters.first_seen_chapter <= 当前章`，别名用 `COALESCE(alias.first_seen_chapter, character.first_seen_chapter)`。`pinned=1` 是用户显式决定，角色本体的位置限制例外放行（别名仍按位置）。
+- **记忆与关系按来源有效性过滤**：必须 `JOIN effective_chunk_results` 且 `(revision_id, chunk_plan_id, attempt_id)` 三者与来源完全一致，同时 `source_chunk_sequence <= 当前块`。重新发布、换计划、换修订、失败未发布都会让旧来源自动失效——数据不删除，只是不再进入上下文。
+- **旧知识默认不注入**：迁移 v10 之前的记忆没有 revision/plan/attempt 来源，回填不到就保持为空；这类行不参与新分析的检索。
+
 ## 3. 分析尝试与有效结果
 
 当前事实：

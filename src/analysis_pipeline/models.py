@@ -161,3 +161,11 @@ class MemoryItem:
     priority: int = 0
     last_used_chunk: int = 0
     status: str = "active"  # active | cold
+    #: 来源（P2-05）：位置用于按进度截断，revision/plan/attempt 用于判定「来源
+    #: 是否仍是有效结果」。缺任意一项的旧知识默认不进新分析的检索上下文。
+    source_chapter: int | None = None
+    source_chunk_sequence: int | None = None
+    source_chunk_id: str = ""
+    source_revision_id: str = ""
+    source_chunk_plan_id: str = ""
+    source_attempt_id: int | None = None

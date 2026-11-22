@@ -288,6 +288,9 @@ class AnalysisPipeline:
         prepared: PreparedChunk,
         version_id: int | None = None,
         safe_projection: bool = False,
+        revision_id: str = "",
+        chunk_plan_id: str = "",
+        attempt_id: int | None = None,
     ) -> None:
         """事务内的业务写入（由 storage.publishing.publish_prepared 调用）。
 
@@ -332,6 +335,7 @@ class AnalysisPipeline:
                     first_seen=str(prepared.sequence),
                     confidence=preview.confidence,
                     context=prepared.resolution_context,
+                    first_seen_chapter=chunk.chapter_index,
                 )
             if scene_id_for_chunk is None:
                 scene_row = self.repo.get_scene_by_offset(
@@ -359,7 +363,13 @@ class AnalysisPipeline:
         state_manager = StateManager(self.repo, book_id)
         if not safe_projection:
             # low_confidence 不把不确定的关系/记忆提升为确定知识
-            state_manager.apply_result_to_kb(chunk, result)
+            state_manager.apply_result_to_kb(
+                chunk,
+                result,
+                revision_id=revision_id,
+                chunk_plan_id=chunk_plan_id,
+                attempt_id=attempt_id,
+            )
         new_state = state_manager.update(chunk, prepared.context, result)
         state_manager.persist(prepared.chunk_id, new_state)
 
@@ -375,9 +385,7 @@ class AnalysisPipeline:
         outcome = publish_prepared(
             self.repo,
             prepared,
-            lambda target, safe_projection: self._apply_writes(
-                target, version_id, safe_projection
-            ),
+            lambda target, **kwargs: self._apply_writes(target, version_id, **kwargs),
             baseline,
         )
         prepared.outcome = outcome

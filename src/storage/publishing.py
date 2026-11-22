@@ -173,7 +173,13 @@ def publish_prepared(
                 safe_projection=True,
             )
 
-        apply_writes(prepared, safe_projection=safe_projection)
+        apply_writes(
+            prepared,
+            safe_projection=safe_projection,
+            revision_id=revision_id,
+            chunk_plan_id=chunk_plan_id,
+            attempt_id=attempt_id,
+        )
         repo.publish_effective(
             book_id, revision_id, chunk_plan_id, prepared.chunk_id, attempt_id
         )

@@ -8,11 +8,15 @@
   不删除；实体检测命中时 retrieval → wake → context 注入
 
 检索流程（§17.2）：实体检测（候选实体 + 已知角色名扫描）
-→ retrieval（查 characters / memory_items）→ wake（刷新 last_seen/status）
-→ 注入 retrieved_memory。
+→ retrieval（范围化查询）→ wake（刷新 last_seen/status）→ 注入 retrieved_memory。
 
-约束：active_character_limit（默认 20）与 budget_tokens（context_builder
-裁剪）共同限制注入量；行数上限 max_lines 防止单条超长。
+P2-05 起检索**必须带 RetrievalScope**（书 / 修订 / 切块计划 / 章节 / 块序号）：
+角色与别名按首次出现章截断，关系与记忆还要 JOIN 有效结果指针——来源失效
+（换修订、换计划、重新发布、失败未发布）的知识不会再进上下文。模块内部不再
+直接做「按书全量」查询。
+
+约束：active_character_limit（默认 20）与预算（context_builder 裁剪）共同限制
+注入量；行数上限 max_lines 防止单条超长。
 """
 from __future__ import annotations
 
@@ -20,6 +24,11 @@ from dataclasses import dataclass, field
 
 from analysis_pipeline.models import ActiveCharacter, AnalysisChunk
 from analysis_pipeline.resolution import extract_candidates
+from analysis_pipeline.retrieval import (
+    RetrievalScope,
+    ScopeError,
+    ScopedRetrieval,
+)
 from storage.repository import AnalysisRepository
 
 _DEFAULT_MAX_LINES = 12
@@ -29,6 +38,8 @@ _DEFAULT_MAX_LINES = 12
 class MemorySnapshot:
     active_characters: list[ActiveCharacter] = field(default_factory=list)
     retrieved_memory: list[str] = field(default_factory=list)
+    #: 本次检索的范围（排障时能回答「这段上下文属于哪本书哪个修订」）。
+    scope: dict = field(default_factory=dict)
 
     def active_ids(self) -> list[int]:
         return [c.character_id for c in self.active_characters]
@@ -41,11 +52,13 @@ class MemoryManager:
         book_id: str,
         active_character_limit: int = 20,
         wake_window: int = 5,
+        retrieval: ScopedRetrieval | None = None,
     ):
         self.repo = repo
         self.book_id = book_id
         self.active_character_limit = active_character_limit
         self.wake_window = wake_window
+        self.retrieval = retrieval or ScopedRetrieval(repo)
 
     # ── 检索与注入 ─────────────────────────────────────────────────
     def retrieve(
@@ -53,17 +66,24 @@ class MemoryManager:
         chunk: AnalysisChunk,
         state,
         active_characters: list[ActiveCharacter],
+        scope: RetrievalScope,
         max_lines: int = _DEFAULT_MAX_LINES,
     ) -> MemorySnapshot:
-        """组装 Active Memory（含 Cold → Wake）。"""
+        """组装 Active Memory（含 Cold → Wake）。scope 必填。"""
+        if not isinstance(scope, RetrievalScope):
+            raise ScopeError("MemoryManager.retrieve 需要 RetrievalScope（范围必填）")
+        if scope.book_id != self.book_id:
+            raise ScopeError(
+                f"检索范围与书不一致: scope={scope.book_id}, manager={self.book_id}"
+            )
+
         active = list(active_characters)
         seen_ids = {c.character_id for c in active}
 
-        # S级/Pin 角色常驻
-        for row in self.repo._rows(
-            "SELECT * FROM characters WHERE book_id = ? AND pinned = 1",
-            (self.book_id,),
-        ):
+        # S级/Pin 角色常驻；其余角色必须已在本章之前出现。
+        for row in self.retrieval.characters(scope):
+            if not row.get("pinned"):
+                continue
             if row["id"] not in seen_ids:
                 active.append(
                     ActiveCharacter(
@@ -77,8 +97,8 @@ class MemoryManager:
 
         lines: list[str] = []
 
-        # 实体检测 → cold 角色唤醒
-        entities = self._detect_entities(chunk, seen_ids)
+        # 实体检测 → cold 角色唤醒（只用范围内的角色与别名）
+        entities = self._detect_entities(chunk, seen_ids, scope)
         for char in entities:
             lines.append(self._wake_line(char, chunk.sequence))
             if char["id"] not in seen_ids and len(active) < self.active_character_limit:
@@ -92,9 +112,9 @@ class MemoryManager:
                 )
                 seen_ids.add(char["id"])
 
-        # 最近摘要与必要事实（去重 state.important_facts）
+        # 最近摘要与必要事实（来源必须仍有效且不超前）
         known_facts = set(state.important_facts or [])
-        for row in self.repo.get_memory_items(self.book_id, status="active", limit=50):
+        for row in self.retrieval.memory_items(scope, limit=50):
             if row["content"] in known_facts:
                 continue
             if row["item_type"] == "fact":
@@ -103,10 +123,10 @@ class MemoryManager:
                 lines.append(f"事件：{row['content']}")
             known_facts.add(row["content"])
 
-        # 当前相关关系（涉及活跃角色）
+        # 当前相关关系（涉及活跃角色；来源同样要求仍有效）
         if active:
             active_ids = {c.character_id for c in active}
-            for rel in self.repo.get_relationships(self.book_id):
+            for rel in self.retrieval.relationships(scope):
                 if (
                     rel["character_a"] in active_ids
                     or rel["character_b"] in active_ids
@@ -121,6 +141,13 @@ class MemoryManager:
         return MemorySnapshot(
             active_characters=active[: self.active_character_limit],
             retrieved_memory=lines[:max_lines],
+            scope={
+                "book_id": scope.book_id,
+                "revision_id": scope.revision_id,
+                "chunk_plan_id": scope.chunk_plan_id,
+                "chapter_index": scope.chapter_index,
+                "chunk_sequence": scope.chunk_sequence,
+            },
         )
 
     # ── 状态维护 ───────────────────────────────────────────────────
@@ -154,22 +181,16 @@ class MemoryManager:
 
     # ── 内部工具 ───────────────────────────────────────────────────
     def _detect_entities(
-        self, chunk: AnalysisChunk, seen_ids: set[int]
+        self,
+        chunk: AnalysisChunk,
+        seen_ids: set[int],
+        scope: RetrievalScope,
     ) -> list[dict]:
-        """实体检测：候选实体 + 已知角色名/别名扫描（cold 优先唤醒）。"""
+        """实体检测：候选实体 + 范围内已知角色名/别名扫描（cold 优先唤醒）。"""
         names = {c["name"] for c in extract_candidates(chunk.text)}
         found: list[dict] = []
-        rows = self.repo._rows(
-            """SELECT * FROM characters WHERE book_id = ?
-               ORDER BY CAST(COALESCE(NULLIF(last_seen, ''), '0') AS INTEGER) ASC""",
-            (self.book_id,),
-        )
-        # 别名一次建索引（原实现对每个角色遍历全部别名 → N+1 查询）
-        aliases_by_char: dict[int, list[str]] = {}
-        for alias_row in self.repo.list_aliases(self.book_id):
-            aliases_by_char.setdefault(alias_row["character_id"], []).append(
-                alias_row["alias"]
-            )
+        rows = self.retrieval.characters(scope)
+        aliases_by_char = self.retrieval.aliases(scope)
         for row in rows:
             if row["id"] in seen_ids:
                 continue

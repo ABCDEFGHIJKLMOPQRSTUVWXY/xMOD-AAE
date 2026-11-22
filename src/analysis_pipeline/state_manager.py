@@ -94,10 +94,19 @@ class StateManager:
 
     # ── Knowledge Base 落库（基础版）───────────────────────────────
     def apply_result_to_kb(
-        self, chunk: AnalysisChunk, result: AnalysisResult
+        self,
+        chunk: AnalysisChunk,
+        result: AnalysisResult,
+        revision_id: str = "",
+        chunk_plan_id: str = "",
+        attempt_id: int | None = None,
     ):
         """events/facts → memory_items；relationship_updates → relationships；
-        character_updates → characters + character_states。"""
+        character_updates → characters + character_states。
+
+        revision/plan/attempt 是来源身份（P2-05）：检索时 JOIN 有效结果指针，
+        来源失效（换修订、换计划、重新发布）后这些知识自动不再注入。
+        """
         existing_contents = {
             r["content"]
             for r in self.repo.get_memory_items(self.book_id, limit=10000)
@@ -114,6 +123,12 @@ class StateManager:
                         priority=5,
                         last_used_chunk=chunk.sequence,
                         status="active",
+                        source_chapter=chunk.chapter_index,
+                        source_chunk_sequence=chunk.sequence,
+                        source_chunk_id=chunk.chunk_id,
+                        source_revision_id=revision_id,
+                        source_chunk_plan_id=chunk_plan_id,
+                        source_attempt_id=attempt_id,
                     )
                 )
                 existing_contents.add(fact)
@@ -127,6 +142,12 @@ class StateManager:
                         priority=4,
                         last_used_chunk=chunk.sequence,
                         status="active",
+                        source_chapter=chunk.chapter_index,
+                        source_chunk_sequence=chunk.sequence,
+                        source_chunk_id=chunk.chunk_id,
+                        source_revision_id=revision_id,
+                        source_chunk_plan_id=chunk_plan_id,
+                        source_attempt_id=attempt_id,
                     )
                 )
                 existing_contents.add(event)
@@ -136,7 +157,14 @@ class StateManager:
         source_segment_id = self._first_dialogue_segment_id(chunk)
 
         for rel in result.relationship_updates:
-            self._save_relationship(rel, chunk, source_segment_id)
+            self._save_relationship(
+                rel,
+                chunk,
+                source_segment_id,
+                revision_id=revision_id,
+                chunk_plan_id=chunk_plan_id,
+                attempt_id=attempt_id,
+            )
 
         for update in result.character_updates:
             self._apply_character_update(update, chunk)
@@ -154,7 +182,13 @@ class StateManager:
         return None
 
     def _save_relationship(
-        self, rel: dict, chunk: AnalysisChunk, source_segment_id: int | None = None
+        self,
+        rel: dict,
+        chunk: AnalysisChunk,
+        source_segment_id: int | None = None,
+        revision_id: str = "",
+        chunk_plan_id: str = "",
+        attempt_id: int | None = None,
     ):
         name_a = str(rel.get("character_a", "")).strip()
         name_b = str(rel.get("character_b", "")).strip()
@@ -176,6 +210,10 @@ class StateManager:
             status=str(rel.get("status", "")),
             confidence=confidence,
             source_segment_id=source_segment_id,
+            first_seen_chapter=chunk.chapter_index,
+            source_revision_id=revision_id,
+            source_chunk_plan_id=chunk_plan_id,
+            source_attempt_id=attempt_id,
         )
 
     def _apply_character_update(self, update: dict, chunk: AnalysisChunk):
