@@ -118,6 +118,32 @@ async function locateSegment(): Promise<void> {
 }
 
 watch(
+  () => `${bookStore.view?.revisionId ?? ''}:${bookStore.view?.chapterIndex ?? -1}`,
+  () => {
+    void ensurePlaybackLoaded().catch(() => undefined)
+  },
+  { immediate: true },
+)
+
+// 播放中（包含暂停）跟随服务端的当前章；用户单击章节会先停播，所以不会互相打架。
+watch(
+  () => [
+    player.snapshot.loaded,
+    player.snapshot.playing,
+    player.snapshot.bookId,
+    player.snapshot.chapterIndex,
+  ],
+  () => {
+    const snapshot = player.snapshot
+    if (!snapshot.loaded || !snapshot.playing) return
+    if (snapshot.bookId !== bookStore.currentBookId) return
+    if (snapshot.chapterIndex === bookStore.viewChapterIndex) return
+    void bookStore.selectChapter(snapshot.chapterIndex, true).catch(() => undefined)
+  },
+  { immediate: true },
+)
+
+watch(
   () => bookStore.view,
   (chapterView) => {
     if (!chapterView) return
@@ -170,8 +196,25 @@ function onDoubleSelectChapter(index: number) {
   })
 }
 
-function onSeekChunk(chunkIndex: number) {
-  void player.seek(chunkIndex)
+/** 确保播放会话装载在当前书/章（只装载，不自动出声），控制条与点击定位才有意义。 */
+async function ensurePlaybackLoaded(): Promise<void> {
+  const chapterView = view.value
+  const bookId = bookStore.currentBookId
+  if (!chapterView || !bookId) return
+  // 非活动标签页不认领控制权：装载会 409，且观察端不应抢走播放。
+  if (player.observing) return
+  const snapshot = player.snapshot
+  if (snapshot.loaded && snapshot.bookId === bookId) {
+    // 正在播放/暂停中：保留会话原章，让阅读视图跟随服务端章节，绝不重载覆盖。
+    if (snapshot.playing) return
+    if (snapshot.chapterIndex === chapterView.chapterIndex) return
+  }
+  await player.load(bookId, chapterView.chapterIndex)
+}
+
+async function onSeekChunk(chunkIndex: number) {
+  await ensurePlaybackLoaded()
+  await player.seek(chunkIndex)
 }
 
 /** 段内全部对白 id（GUI 右键「重新分析此处」按整段对白重跑）。 */

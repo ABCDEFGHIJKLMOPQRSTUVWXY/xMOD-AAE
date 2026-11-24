@@ -302,6 +302,7 @@ PUT/GET 双端用例。实现要点：
 - 现状：`web/` 只有 Vitest 单测（1 个文件 5 条，`src/reader/model.test.ts`），无 jsdom、无 e2e。
 - P4-01 起：Vitest + `@vue/test-utils`（组件层）+ 一次真实浏览器冒烟（Playwright，仅覆盖播放/暂停/切章三条主路径）。
 - P4-01 落地（2026-11-24）：jsdom 组件测试已启用（Bookshelf/SettingsPage/TasksPage/StateView）；`web/playwright.config.ts` + `web/e2e/smoke.spec.ts` 已就绪，缺 `PW_BASE_URL` 或浏览器内核时整组 skip 并记录「未执行」。
+- P4-08 验收（2026-11-24）：新增 `web/e2e/acceptance.spec.ts` 与 `scripts/p4/acceptance_server.py`；本机 Playwright 内核下载停滞，浏览器自动化记为 not-run，改用真实 Chromium 手工回归并在 `docs/reports/refactor/P4_WEB_ACCEPTANCE.md` 记录命令与证据。
 - 不改变产品技术栈：仍是 Vue 3 + Vite + FastAPI，不引入 Electron/Tauri。
 - 依赖门槛：Playwright 只在开发依赖里，CI 缺失时该用例跳过并记录「未执行」，不以单测冒充浏览器验证。
 

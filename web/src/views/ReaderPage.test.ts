@@ -76,7 +76,13 @@ const playerStub = {
   playing: false,
   loaded: false,
   bufferingIndex: null,
-  snapshot: { chapterIndex: 0, bookId: 'b1' },
+  observing: false,
+  snapshot: { chapterIndex: 0, bookId: 'b1', loaded: false, playing: false },
+  load: vi.fn(async (bookId: string, chapterIndex: number) => {
+    playerStub.snapshot.loaded = true
+    playerStub.snapshot.bookId = bookId
+    playerStub.snapshot.chapterIndex = chapterIndex
+  }),
   stop: vi.fn(async () => undefined),
   seek: vi.fn(async () => undefined),
   play: vi.fn(async () => undefined),
@@ -127,6 +133,11 @@ beforeEach(() => {
       aliases: ['阿三'],
     },
   ]
+  playerStub.observing = false
+  playerStub.snapshot.loaded = false
+  playerStub.snapshot.playing = false
+  playerStub.snapshot.bookId = 'b1'
+  playerStub.snapshot.chapterIndex = 0
   bookState.mappingPending = []
   bookState.loadMappingPending.mockClear()
   bookState.renameCharacter.mockClear()
@@ -275,6 +286,41 @@ describe('ReaderPage 定位与进度恢复', () => {
       expect.objectContaining({ voiceId: 'zh-CN-XiaoxiaoNeural' }),
     )
     expect(playerStub.play).not.toHaveBeenCalled()
+  })
+
+  it('loads the playback session for the current chapter before seeking', async () => {
+    playerStub.snapshot.loaded = false
+    playerStub.load.mockClear()
+    playerStub.seek.mockClear()
+    const wrapper = mount(ReaderPage)
+    await flushPromises()
+    expect(playerStub.load).toHaveBeenCalledWith('b1', 0)
+
+    const span = wrapper
+      .findAll('p.paragraph span')
+      .find((node) => node.text().includes('走吧'))
+    await span!.trigger('click')
+    await flushPromises()
+    expect(playerStub.seek).toHaveBeenCalled()
+  })
+
+  it('does not claim playback in an observing tab', async () => {
+    playerStub.observing = true
+    playerStub.load.mockClear()
+    mount(ReaderPage)
+    await flushPromises()
+    expect(playerStub.load).not.toHaveBeenCalled()
+  })
+
+  it('follows the server chapter while playback is active', async () => {
+    bookState.selectChapter.mockClear()
+    playerStub.snapshot.loaded = true
+    playerStub.snapshot.playing = true
+    playerStub.snapshot.chapterIndex = 1
+    const wrapper = mount(ReaderPage)
+    await flushPromises()
+    expect(bookState.selectChapter).toHaveBeenCalledWith(1, true)
+    wrapper.unmount()
   })
 
   it('rejects malformed segment ids without touching the view', async () => {

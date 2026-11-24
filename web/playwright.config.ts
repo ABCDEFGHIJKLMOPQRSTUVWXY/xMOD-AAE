@@ -14,6 +14,10 @@ export default defineConfig({
   use: {
     baseURL: process.env.PW_BASE_URL ?? 'http://127.0.0.1:8765',
     trace: 'retain-on-failure',
+    launchOptions: {
+      // 验收用确定性起播：真实浏览器里仍走完整 Audio/ACK 链路。
+      args: ['--autoplay-policy=no-user-gesture-required'],
+    },
   },
   projects: [
     {

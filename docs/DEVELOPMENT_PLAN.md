@@ -389,13 +389,14 @@ M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事�
 
 ### P4-08 完成 Web 全流程与生产构建验收
 
-- 状态：待开始；主责：验证/前端；规模：L；依赖：P4-02、P4-03、P4-04、P4-05、P4-06、P4-07、P2-07。
+- 状态：完成（2026-11-24，交付 `docs/reports/refactor/P4_WEB_ACCEPTANCE.md`、`web/e2e/acceptance.spec.ts`、`web/e2e/fixtures/sample_book.txt`、`scripts/p4/acceptance_server.py`、`scripts/p4/acceptance_flow.py`、`scripts/p4/smoke_server.py`；证据：pytest 604 passed、vitest 134 passed（22 文件）、vue-tsc 与生产构建通过、真实 Chromium 手工回归 + HTTP/进程级 E03/E06）；主责：验证/前端；规模：L；依赖：P4-02、P4-03、P4-04、P4-05、P4-06、P4-07、P2-07。
 - 范围：真实 FastAPI/SQLite/SSE/浏览器，开发页面和 `web/dist`。
 - 实施：执行第 11 节的 E01、E03—E08，以及 E02 的既有迁移种子阅读/修正流程；模拟服务输出可播放音频；记录真实 Ollama/云端、Edge/MiMo 的独立冒烟；核对每项能力都有 UI 入口。E02 的完整迁移报告留至 P5-03，E09 留至 P5-04，E10 留至 P5-02/05/07；本阶段只准备其脚本/fixtures，不等待 P5 报告。
 - 交付：`docs/reports/refactor/P4_WEB_ACCEPTANCE.md`、浏览器回归脚本/记录、功能矩阵。
 - 完成条件：模拟完整流程通过；生产构建可用；真实服务未测试项明确保留到 G5-pre，不能以 TestClient 或假 Audio 冒充真实浏览器结果。
+- 落地事实：验收服务用假 TTS（真实可播放 WAV）与假 LLM（可取消、可推进）隔离运行；真实 Chromium 走通设置保存→导入后书架→任务页启动分析→阅读→播放/暂停→章末续章→试听不改进度→刷新按快照恢复→观察/接管；HTTP 级 E03（cancelling→cancelled→新 job→completed）与进程级 E06（强杀→restart→interrupted 2/6→显式继续 completed）单独记录；网络记录只有本机服务（假 TTS 无外部依赖）。**未执行**：Playwright 内核下载停滞（脚本就绪，记为 not-run）、真实 Edge/MiMo/云端与真实 LLM 全量分析、迁移种子的浏览器流程（E02 完整报告留 P5-03）。详见验收报告 §4/§6。
 
-M4 验收：新用户全流程无需 Qt 或手工改数据库；旧数据和待确认记录可展示。外部服务的未验证项仍会阻塞最终 Qt 退役。
+M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→导入→分析→阅读→纠错→播放，无需 Qt 或手工改数据库；旧数据阅读/人工修正由迁移种子 pytest 覆盖，待确认记录在阅读页可定位/处理；真实外部服务与 Playwright 自动化未验证项记为 not-run，保留到 G5-pre 前补测，仍阻塞最终 Qt 退役。证据见 `docs/reports/refactor/P4_WEB_ACCEPTANCE.md`。
 
 ## 8. P5：发布、迁移和 Qt 退役
 
