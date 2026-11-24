@@ -559,6 +559,24 @@
       "title": "AssignSpeakerBody",
       "type": "object"
     },
+    "AssignedVoice": {
+      "properties": {
+        "characterId": {
+          "title": "Characterid",
+          "type": "integer"
+        },
+        "voiceId": {
+          "title": "Voiceid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "characterId",
+        "voiceId"
+      ],
+      "title": "AssignedVoice",
+      "type": "object"
+    },
     "AudioPendingResponse": {
       "description": "音频未就绪（HTTP 404 + {pending:true}，客户端据此进入等待态）。",
       "properties": {
@@ -645,6 +663,28 @@
         "cached"
       ],
       "title": "AudioPreviewResult",
+      "type": "object"
+    },
+    "AutoAssignResult": {
+      "description": "POST /api/books/{id}/characters/auto-assign 的响应：只填未配音角色。",
+      "properties": {
+        "assigned": {
+          "items": {
+            "$ref": "#/$defs/AssignedVoice"
+          },
+          "title": "Assigned",
+          "type": "array"
+        },
+        "skipped": {
+          "title": "Skipped",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "assigned",
+        "skipped"
+      ],
+      "title": "AutoAssignResult",
       "type": "object"
     },
     "Book": {
@@ -942,6 +982,13 @@
         "age_group": {
           "title": "Age Group",
           "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
         },
         "appearance_count": {
           "title": "Appearance Count",
@@ -1251,6 +1298,95 @@
         "message"
       ],
       "title": "LlmTestResponse",
+      "type": "object"
+    },
+    "MappingPendingItem": {
+      "description": "迁移映射待确认项（P4-06）：歧义/无候选的旧坐标，不隐藏。",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidates",
+          "type": "array"
+        },
+        "chapterIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapterindex"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Createdat"
+        },
+        "fromRef": {
+          "title": "Fromref",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "paraIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paraindex"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "spanIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spanindex"
+        },
+        "toRevisionId": {
+          "title": "Torevisionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "fromRef",
+        "reason",
+        "toRevisionId"
+      ],
+      "title": "MappingPendingItem",
       "type": "object"
     },
     "OkResponse": {
@@ -1966,6 +2102,20 @@
       "title": "RejectedSetting",
       "type": "object"
     },
+    "RenameCharacterBody": {
+      "description": "PUT /api/books/{id}/characters/{cid}/name 请求体。",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "RenameCharacterBody",
+      "type": "object"
+    },
     "SettingsBody": {
       "description": "PUT /api/settings 请求体（patch：只写出现的键；null/\"\" 表示清除）。",
       "properties": {
@@ -2353,6 +2503,12 @@
     "catalog_AssignSpeakerBody": {
       "$ref": "#/$defs/AssignSpeakerBody"
     },
+    "catalog_AssignedVoice": {
+      "$ref": "#/$defs/AssignedVoice"
+    },
+    "catalog_AutoAssignResult": {
+      "$ref": "#/$defs/AutoAssignResult"
+    },
     "catalog_Book": {
       "$ref": "#/$defs/Book"
     },
@@ -2368,6 +2524,9 @@
     "catalog_Character": {
       "$ref": "#/$defs/Character"
     },
+    "catalog_MappingPendingItem": {
+      "$ref": "#/$defs/MappingPendingItem"
+    },
     "catalog_OkResponse": {
       "$ref": "#/$defs/OkResponse"
     },
@@ -2379,6 +2538,9 @@
     },
     "catalog_PositionBody": {
       "$ref": "#/$defs/PositionBody"
+    },
+    "catalog_RenameCharacterBody": {
+      "$ref": "#/$defs/RenameCharacterBody"
     },
     "catalog_ViewChunk": {
       "$ref": "#/$defs/ViewChunk"
@@ -2515,6 +2677,10 @@
     "catalog_PositionBody",
     "catalog_VoiceBody",
     "catalog_AssignSpeakerBody",
+    "catalog_RenameCharacterBody",
+    "catalog_AssignedVoice",
+    "catalog_AutoAssignResult",
+    "catalog_MappingPendingItem",
     "catalog_OkResponse",
     "analysis_AnalysisStatus",
     "analysis_AnalysisStatusEvent",

@@ -375,6 +375,90 @@ def test_manual_assign_new_then_clear(env):
     assert dialogue[int(span[1:])]["speakerSource"] is None
 
 
+def test_rename_and_auto_assign_endpoints(env):
+    """P4-06：改名保留音色；自动配音只填空白角色。"""
+    client, ctx, _deps = env
+    characters = client.get(f"/api/books/{BOOK_ID}/characters").json()
+    target, other = characters[0], characters[1]
+    for row, voice in ((target, "voice-a"), (other, "voice-b")):
+        response = client.put(
+            f"/api/books/{BOOK_ID}/characters/{row['id']}/voice",
+            json={"driver": "edge-tts", "voiceId": voice},
+        )
+        assert response.status_code == 200
+
+    response = client.put(
+        f"/api/books/{BOOK_ID}/characters/{target['id']}/name",
+        json={"name": "改名后的角色"},
+    )
+    assert response.status_code == 200
+    assert response.json()["voice_id"] == "voice-a"
+
+    renamed = next(
+        row
+        for row in client.get(f"/api/books/{BOOK_ID}/characters").json()
+        if row["id"] == target["id"]
+    )
+    assert renamed["name"] == "改名后的角色"
+    assert renamed["voice_id"] == "voice-a"
+
+    # 留一个空音色，自动配音只补它，其他角色保持原样。
+    ctx["store"].update_character_voice(
+        BOOK_ID, "改名后的角色", "", "edge-tts", None
+    )
+    response = client.post(f"/api/books/{BOOK_ID}/characters/auto-assign")
+    assert response.status_code == 200
+    body = response.json()
+    assigned_ids = {item["characterId"] for item in body["assigned"]}
+    assert target["id"] in assigned_ids
+    assert other["id"] not in assigned_ids
+    assert body["skipped"] >= 1
+
+    refreshed = {
+        row["id"]: row
+        for row in client.get(f"/api/books/{BOOK_ID}/characters").json()
+    }
+    assert refreshed[target["id"]]["voice_id"], "空音色应被自动补上"
+    assert refreshed[other["id"]]["voice_id"] == "voice-b", "已有音色不得被覆盖"
+
+
+def test_mapping_pending_endpoint_parses_refs(env):
+    """P4-06：待确认记录带可定位坐标，未映射项不会隐藏。"""
+    client, ctx, _deps = env
+    conn = ctx["repo"]._connect()
+    try:
+        conn.execute(
+            """INSERT INTO revision_mapping_pending
+               (book_id, from_revision_id, to_revision_id, kind, from_ref,
+                candidates_json, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                BOOK_ID,
+                "legacy:fixture",
+                "canonical:p4-test",
+                "segment",
+                "ch2:p5:s1|99",
+                '["ch2:p5:s1", "ch2:p6:s0"]',
+                "ambiguous",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    rows = client.get(
+        f"/api/books/{BOOK_ID}/mapping-pending?revisionId=canonical:p4-test"
+    ).json()
+    target = next(row for row in rows if row["fromRef"].startswith("ch2:p5:s1"))
+    assert (target["chapterIndex"], target["paraIndex"], target["spanIndex"]) == (
+        2,
+        5,
+        1,
+    )
+    assert target["reason"] == "ambiguous"
+    assert len(target["candidates"]) == 2
+
+
 # ── 音色 / 缓存 ──────────────────────────────────────────────────
 def test_voices_drivers(env):
     client, _ctx, _deps = env

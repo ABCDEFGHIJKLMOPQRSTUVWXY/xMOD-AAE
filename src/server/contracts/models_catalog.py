@@ -132,6 +132,8 @@ class Character(BaseModel):
     appearance_count: int
     status: str | None
     pinned: int
+    #: 别名列表（P4-06）：来自 character_aliases，只增字段。
+    aliases: list[str] = Field(default_factory=list)
 
 
 class PositionBody(BaseModel):
@@ -161,6 +163,47 @@ class AssignSpeakerBody(BaseModel):
     mode: Literal["character", "new", "clear"]
     characterId: int | None = None
     name: str | None = None
+
+
+class RenameCharacterBody(BaseModel):
+    """PUT /api/books/{id}/characters/{cid}/name 请求体。"""
+
+    model_config = ConfigDict(title="RenameCharacterBody")
+
+    name: str
+
+
+class AssignedVoice(BaseModel):
+    model_config = ConfigDict(title="AssignedVoice")
+
+    characterId: int
+    voiceId: str
+
+
+class AutoAssignResult(BaseModel):
+    """POST /api/books/{id}/characters/auto-assign 的响应：只填未配音角色。"""
+
+    model_config = ConfigDict(title="AutoAssignResult")
+
+    assigned: list[AssignedVoice]
+    skipped: int
+
+
+class MappingPendingItem(BaseModel):
+    """迁移映射待确认项（P4-06）：歧义/无候选的旧坐标，不隐藏。"""
+
+    model_config = ConfigDict(title="MappingPendingItem")
+
+    id: int
+    kind: str
+    fromRef: str
+    chapterIndex: int | None = None
+    paraIndex: int | None = None
+    spanIndex: int | None = None
+    candidates: list[str] = Field(default_factory=list)
+    reason: str
+    toRevisionId: str
+    createdAt: str | None = None
 
 
 class OkResponse(BaseModel):

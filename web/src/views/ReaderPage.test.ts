@@ -31,11 +31,19 @@ function chapterView(overrides: Partial<ChapterView> = {}): ChapterView {
   }
 }
 
-const bookState = reactive({
+const bookState: any = reactive({
   view: chapterView() as ChapterView | null,
   viewChapterIndex: 0,
   chapters: { bookId: 'b1', totalChapters: 3, chapterIndex: 0, revisionId: 'rev-1', revisionKind: 'canonical', chapters: [{ index: 0, title: '第一章 归乡' }, { index: 1, title: '第二章' }] },
   characters: [] as Array<Record<string, unknown>>,
+  mappingPending: [] as Array<Record<string, unknown>>,
+  mappingLoading: false,
+  mappingError: null as string | null,
+  loadCharacters: vi.fn(async () => bookState.characters),
+  loadMappingPending: vi.fn(async () => bookState.mappingPending),
+  renameCharacter: vi.fn(async (id: number, name: string) => ({ id, name })),
+  autoAssignCharacters: vi.fn(async () => ({ assigned: [], skipped: 0 })),
+  updateCharacterVoice: vi.fn(async () => undefined),
   currentBook: { id: 'b1', chapterIndex: 0, chunkIndex: 1, revisionId: 'rev-1' } as Record<string, unknown> | undefined,
   currentBookId: 'b1' as string | null,
   selectChapter: vi.fn(async (index: number, _force = false): Promise<ChapterView> => {
@@ -75,11 +83,33 @@ const playerStub = {
 }
 const analysisStub = { running: false, reanalyze: vi.fn(async () => undefined) }
 const uiStub = { notify: vi.fn(), reportError: vi.fn() }
+const settingsStub = {
+  loaded: true,
+  drivers: [{ id: 'edge-tts', voiceCount: 2, defaultNarratorVoice: '' }],
+  currentDriver: 'edge-tts',
+  previewVoice: vi.fn(async () => ({
+    chunkId: 'c1',
+    url: '/api/audio/cache/c1',
+    format: 'mp3',
+    durationMs: 800,
+    cached: false,
+  })),
+  driverVoices: vi.fn(async () => ({
+    id: 'edge-tts',
+    defaultNarratorVoice: '',
+    voices: [],
+  })),
+  loadVoices: vi.fn(async () => undefined),
+}
 
 vi.mock('../stores/book', () => ({ useBookStore: () => bookState }))
 vi.mock('../stores/player', () => ({ usePlayerStore: () => playerStub }))
 vi.mock('../stores/analysis', () => ({ useAnalysisStore: () => analysisStub }))
 vi.mock('../stores/ui', () => ({ useUiStore: () => uiStub }))
+vi.mock('../stores/settings', () => ({ useSettingsStore: () => settingsStub }))
+vi.mock('../api/client', () => ({
+  withToken: (url: string) => url,
+}))
 
 import ReaderPage from './ReaderPage.vue'
 
@@ -87,7 +117,24 @@ beforeEach(() => {
   bookState.view = chapterView()
   bookState.viewChapterIndex = 0
   bookState.currentBook = { id: 'b1', chapterIndex: 0, chunkIndex: 1, revisionId: 'rev-1' }
+  bookState.characters = [
+    {
+      id: 1,
+      name: '张三',
+      role_type: '主角',
+      voice_id: 'zh-CN-XiaoxiaoNeural',
+      driver: 'edge-tts',
+      aliases: ['阿三'],
+    },
+  ]
+  bookState.mappingPending = []
+  bookState.loadMappingPending.mockClear()
+  bookState.renameCharacter.mockClear()
+  bookState.autoAssignCharacters.mockClear()
   bookState.selectChapter.mockClear()
+  settingsStub.previewVoice.mockClear()
+  playerStub.play.mockClear()
+  playerStub.seek.mockClear()
   uiStub.notify.mockClear()
   uiStub.reportError.mockClear()
 })
@@ -161,6 +208,73 @@ describe('ReaderPage 定位与进度恢复', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('上次读到第 2 句')
     expect(wrapper.findAll('.resume').length).toBeGreaterThan(0)
+  })
+
+  it('locates a pending mapping record by its coordinates', async () => {
+    bookState.mappingPending = [
+      {
+        id: 3,
+        kind: 'segment',
+        fromRef: 'ch0:p2:s0|9',
+        chapterIndex: 0,
+        paraIndex: 2,
+        spanIndex: 0,
+        candidates: ['ch0:p2:s0'],
+        reason: 'ambiguous',
+        toRevisionId: 'rev-1',
+        createdAt: null,
+      },
+    ]
+    const wrapper = mount(ReaderPage)
+    await flushPromises()
+    expect(bookState.loadMappingPending).toHaveBeenCalledWith('rev-1')
+    expect(wrapper.text()).toContain('待确认（1）')
+    expect(wrapper.text()).toContain('多个候选')
+
+    const locateButton = wrapper
+      .find('.mapping-panel')
+      .findAll('button')
+      .find((button) => button.text() === '定位')
+    await locateButton!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.located').length).toBeGreaterThan(0)
+    expect(uiStub.notify).toHaveBeenCalledWith('info', expect.stringContaining('已定位到'))
+  })
+
+  it('renames through the edit dialog and keeps the voice field', async () => {
+    const wrapper = mount(ReaderPage)
+    await flushPromises()
+    const renameButton = wrapper
+      .findAll('button')
+      .find((button) => button.text() === '改名')
+    await renameButton!.trigger('click')
+    await flushPromises()
+
+    const nameInput = wrapper.get('#char-name')
+    await nameInput.setValue('张三丰')
+    const saveButton = wrapper
+      .findAll('button')
+      .find((button) => button.text() === '保存')
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(bookState.renameCharacter).toHaveBeenCalledWith(1, '张三丰')
+  })
+
+  it('previews a character voice without starting body playback', async () => {
+    const wrapper = mount(ReaderPage)
+    await flushPromises()
+    const previewButton = wrapper
+      .findAll('button')
+      .find((button) => button.text() === '试听')
+    await previewButton!.trigger('click')
+    await flushPromises()
+
+    expect(settingsStub.previewVoice).toHaveBeenCalledWith(
+      expect.objectContaining({ voiceId: 'zh-CN-XiaoxiaoNeural' }),
+    )
+    expect(playerStub.play).not.toHaveBeenCalled()
   })
 
   it('rejects malformed segment ids without touching the view', async () => {

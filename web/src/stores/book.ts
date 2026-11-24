@@ -2,10 +2,12 @@
 import { defineStore } from 'pinia'
 import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from '../api/client'
 import type {
+  AutoAssignResult,
   Book,
   ChapterListResponse,
   ChapterView,
   Character,
+  MappingPendingItem,
 } from '../api/types'
 
 interface BookState {
@@ -16,6 +18,9 @@ interface BookState {
   view: ChapterView | null
   viewChapterIndex: number
   characters: Character[]
+  mappingPending: MappingPendingItem[]
+  mappingLoading: boolean
+  mappingError: string | null
 }
 
 export const useBookStore = defineStore('book', {
@@ -27,6 +32,9 @@ export const useBookStore = defineStore('book', {
     view: null,
     viewChapterIndex: -1,
     characters: [],
+    mappingPending: [],
+    mappingLoading: false,
+    mappingError: null,
   }),
 
   getters: {
@@ -66,6 +74,8 @@ export const useBookStore = defineStore('book', {
       this.view = null
       this.characters = []
       this.viewChapterIndex = -1
+      this.mappingPending = []
+      this.mappingError = null
     },
 
     async openBook(bookId: string): Promise<void> {
@@ -97,6 +107,49 @@ export const useBookStore = defineStore('book', {
       if (!target) return []
       this.characters = await apiGet<Character[]>(`/books/${target}/characters`)
       return this.characters
+    },
+
+    /** 迁移待确认记录（P4-06）：不隐藏、可定位。 */
+    async loadMappingPending(revisionId?: string | null): Promise<MappingPendingItem[]> {
+      const target = this.currentBookId
+      if (!target) return []
+      this.mappingLoading = true
+      this.mappingError = null
+      try {
+        const query = revisionId ? `?revisionId=${encodeURIComponent(revisionId)}` : ''
+        this.mappingPending = await apiGet<MappingPendingItem[]>(
+          `/books/${target}/mapping-pending${query}`,
+        )
+      } catch (error) {
+        this.mappingError = error instanceof Error ? error.message : String(error)
+        this.mappingPending = []
+      } finally {
+        this.mappingLoading = false
+      }
+      return this.mappingPending
+    },
+
+    /** 改名：后端保证角色 ID 与音色不变。 */
+    async renameCharacter(characterId: number, name: string): Promise<Character> {
+      if (!this.currentBookId) throw new Error('未打开书籍')
+      const updated = await apiPut<Character>(
+        `/books/${this.currentBookId}/characters/${characterId}/name`,
+        { name },
+      )
+      this.characters = this.characters.map((row) =>
+        row.id === updated.id ? updated : row,
+      )
+      return updated
+    },
+
+    /** 自动配音：只填尚未配音的角色（不覆盖人工选择）。 */
+    async autoAssignCharacters(): Promise<AutoAssignResult> {
+      if (!this.currentBookId) throw new Error('未打开书籍')
+      const result = await apiPost<AutoAssignResult>(
+        `/books/${this.currentBookId}/characters/auto-assign`,
+      )
+      await this.loadCharacters()
+      return result
     },
 
     async updateCharacterVoice(

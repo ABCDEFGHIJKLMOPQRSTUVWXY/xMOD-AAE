@@ -371,11 +371,12 @@ M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事�
 
 ### P4-06 完成角色、音色和人工纠错界面
 
-- 状态：待开始；主责：前端；规模：M；依赖：P4-01、P3-04、P3-09。
+- 状态：完成（2026-11-24，交付 `CharacterPanel.vue`、`CharacterEditDialog.vue`、`MappingPendingPanel.vue`、阅读页纠错接线；后端 `Character.aliases`、`PUT .../characters/{id}/name`、`POST .../characters/auto-assign`、`GET .../mapping-pending` 与 `services/mapping_service.py`；测试：前端角色/编辑框/待确认/书籍 store/阅读页新增 14 条，后端别名、改名、自动配音、待确认投影 6 条）；主责：前端；规模：M；依赖：P4-01、P3-04、P3-09。
 - 范围：CharacterPanel、SpeakerAssignDialog、音色/描述编辑、迁移待确认列表。
 - 实施：角色/别名/画像、音色选择和试听、人工来源；指定已有/新角色、清除覆盖、局部重分析；对歧义迁移记录提供定位与人工处理入口。
 - 交付：角色/纠错 UI 与接口联调。
 - 完成条件：重分析/改名后人工音色保留；试听不改正文进度；未映射记录不会隐藏；保存修改后后端计划版本确实变化。
+- 落地事实：角色面板显示姓名/角色类型/别名/音色，入口为改名、选音色、试听、自动配音（只填空）；改名走 `PUT .../name`，服务端断言角色 ID 与音色不变；编辑对话框按需分别调用改名与音色接口，试听走 `/api/audio/preview`（前端测试断言不调用 `player.play`，后端 P3-09 保证不装载正文/不改进度）；待确认面板把 `revision_mapping_pending` 转成带坐标的 DTO（多候选/无匹配/已占用 + 候选列表 + 章节段落对白坐标），「定位」复用 P4-05 的片段定位、「指定角色…」打开归属对话框，加载失败与空列表分别显示；音色/归属保存后服务端发布 `characters_updated`、`playback_plan_invalidated` 并重建计划（P3-04 用例固定）。
 
 ### P4-07 接通真实 Audio 状态、回调和标签页控制权
 

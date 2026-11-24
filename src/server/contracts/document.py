@@ -32,16 +32,20 @@ from .models_analysis import (
     StartAnalysisBody,
 )
 from .models_catalog import (
+    AssignedVoice,
     AssignSpeakerBody,
+    AutoAssignResult,
     Book,
     ChapterListItem,
     ChapterListResponse,
     ChapterView,
     Character,
+    MappingPendingItem,
     OkResponse,
     Paragraph,
     ParagraphSegment,
     PositionBody,
+    RenameCharacterBody,
     ViewChunk,
     VoiceBody,
 )
@@ -97,6 +101,10 @@ GROUP_MODELS: dict[str, tuple[tuple[str, Any], ...]] = {
         ("PositionBody", PositionBody),
         ("VoiceBody", VoiceBody),
         ("AssignSpeakerBody", AssignSpeakerBody),
+        ("RenameCharacterBody", RenameCharacterBody),
+        ("AssignedVoice", AssignedVoice),
+        ("AutoAssignResult", AutoAssignResult),
+        ("MappingPendingItem", MappingPendingItem),
         ("OkResponse", OkResponse),
     ),
     "analysis": (

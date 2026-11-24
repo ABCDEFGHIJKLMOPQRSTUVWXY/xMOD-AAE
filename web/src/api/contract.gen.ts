@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：a15dae9aeb7e9703
+// 契约版本：1；schema digest：ce1e67b691f5d46a
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "a15dae9aeb7e9703" as const
+export const CONTRACT_SCHEMA_DIGEST = "ce1e67b691f5d46a" as const
 
 export interface AckResult {
   ok: boolean
@@ -74,6 +74,11 @@ export interface AssignSpeakerBody {
   name?: string | null
 }
 
+export interface AssignedVoice {
+  characterId: number
+  voiceId: string
+}
+
 export interface AudioPendingResponse {
   pending: true
 }
@@ -91,6 +96,11 @@ export interface AudioPreviewResult {
   format: string
   durationMs: number
   cached: boolean
+}
+
+export interface AutoAssignResult {
+  assigned: AssignedVoice[]
+  skipped: number
 }
 
 export interface Book {
@@ -172,6 +182,7 @@ export interface Character {
   appearance_count: number
   status: string | null
   pinned: number
+  aliases?: string[]
 }
 
 export interface ContractInfo {
@@ -209,6 +220,19 @@ export interface LlmTestBody {
 export interface LlmTestResponse {
   ok: boolean
   message: string
+}
+
+export interface MappingPendingItem {
+  id: number
+  kind: string
+  fromRef: string
+  chapterIndex?: number | null
+  paraIndex?: number | null
+  spanIndex?: number | null
+  candidates?: string[]
+  reason: string
+  toRevisionId: string
+  createdAt?: string | null
 }
 
 export interface OkResponse {
@@ -357,6 +381,10 @@ export interface RejectedSetting {
   key: string
   code: string
   message: string
+}
+
+export interface RenameCharacterBody {
+  name: string
 }
 
 export interface SettingsBody {

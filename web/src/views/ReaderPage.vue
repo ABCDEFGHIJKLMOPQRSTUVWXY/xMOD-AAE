@@ -3,17 +3,21 @@
 // 行为对照 Qt：单击章节停播换章、双击播放；正文点击定位 chunk；
 // 右键「重新分析此处」重分析整段对白、「指定角色…」打开对话框；
 // 离开/停播/换章时持久化位置。
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { describeError } from '../app/errors'
 import type { ErrorInfo } from '../app/errors'
-import type { ChapterView } from '../api/types'
+import { withToken } from '../api/client'
+import type { ChapterView, Character, MappingPendingItem } from '../api/types'
 import { chunkForSegment, formatSegmentId, locateInView, parseSegmentId } from '../reader/segment'
 import type { ParagraphRange, SegmentLocator } from '../reader/segment'
 import { useAnalysisStore } from '../stores/analysis'
 import { useBookStore } from '../stores/book'
 import { usePlayerStore } from '../stores/player'
+import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import CharacterEditDialog from '../components/CharacterEditDialog.vue'
 import CharacterPanel from '../components/CharacterPanel.vue'
+import MappingPendingPanel from '../components/MappingPendingPanel.vue'
 import StateView from '../components/StateView.vue'
 import ChapterList from '../components/ChapterList.vue'
 import ReaderView from '../components/ReaderView.vue'
@@ -25,13 +29,16 @@ const emit = defineEmits<{ (e: 'back'): void }>()
 const bookStore = useBookStore()
 const player = usePlayerStore()
 const analysis = useAnalysisStore()
+const settings = useSettingsStore()
 const ui = useUiStore()
+let previewEl: HTMLAudioElement | null = null
 
 const assignSegment = ref<string | null>(null)
 const chapterError = ref<ErrorInfo | null>(null)
 
 // ── P4-05 定位与来源 ────────────────────────────────────────────
 const locateText = ref('')
+const editingCharacter = ref<Character | null>(null)
 const located = ref<ParagraphRange | null>(null)
 const locatedRevisionId = ref<string | null>(null)
 const resume = ref<ParagraphRange | null>(null)
@@ -225,6 +232,113 @@ function onAssignSegment(segmentId: string) {
   assignSegment.value = segmentId
 }
 
+// ── P4-06 角色与人工纠错 ────────────────────────────────────────
+function onRenameCharacter(character: Character): void {
+  editingCharacter.value = character
+}
+
+function onEditCharacterVoice(character: Character): void {
+  editingCharacter.value = character
+}
+
+async function onSaveCharacter(payload: {
+  name: string
+  driver: string
+  voiceId: string
+}): Promise<void> {
+  const character = editingCharacter.value
+  if (!character) return
+  editingCharacter.value = null
+  try {
+    let updated = character
+    if (payload.name !== character.name) {
+      updated = await bookStore.renameCharacter(character.id, payload.name)
+    }
+    if (
+      payload.voiceId &&
+      (payload.voiceId !== updated.voice_id || payload.driver !== updated.driver)
+    ) {
+      await bookStore.updateCharacterVoice(updated.id, payload.driver, payload.voiceId)
+    }
+    ui.notify('success', `已更新角色：${payload.name}`)
+  } catch (error) {
+    ui.reportError(error, '保存角色失败')
+  }
+}
+
+async function onPreviewCharacter(character: Character): Promise<void> {
+  if (!character.voice_id) {
+    ui.notify('warning', '该角色还没有音色')
+    return
+  }
+  try {
+    const result = await settings.previewVoice({
+      text: `这是${character.name}的试听。`,
+      voiceId: character.voice_id,
+      driver: character.driver || undefined,
+    })
+    if (previewEl) previewEl.pause()
+    previewEl = new Audio(withToken(result.url))
+    await previewEl.play()
+    ui.notify('success', `试听：${character.name}（${result.format}）`)
+  } catch (error) {
+    ui.reportError(error, '试听失败')
+  }
+}
+
+async function onAutoAssign(): Promise<void> {
+  try {
+    const result = await bookStore.autoAssignCharacters()
+    if (result.assigned.length > 0) {
+      ui.notify('success', `已自动配音 ${result.assigned.length} 个角色（只填空白）`)
+    } else {
+      ui.notify('info', '所有角色都已有音色，未做改动')
+    }
+  } catch (error) {
+    ui.reportError(error, '自动配音失败')
+  }
+}
+
+function pendingSegmentId(item: MappingPendingItem): string | null {
+  if (
+    item.kind !== 'segment' ||
+    item.chapterIndex == null ||
+    item.paraIndex == null ||
+    item.spanIndex == null
+  ) {
+    return null
+  }
+  return formatSegmentId({
+    chapterIndex: item.chapterIndex,
+    paraIndex: item.paraIndex,
+    spanIndex: item.spanIndex,
+  })
+}
+
+function onLocatePending(item: MappingPendingItem): void {
+  const segmentId = pendingSegmentId(item)
+  if (segmentId) {
+    locateText.value = segmentId
+  } else if (item.chapterIndex !== null && item.chapterIndex !== undefined) {
+    // 进度类记录只有章坐标：定位到该章开头。
+    locateText.value = `ch${item.chapterIndex}:p0:s-1`
+  } else {
+    ui.notify('warning', '该记录没有可定位的坐标')
+    return
+  }
+  void locateSegment()
+}
+
+function onAssignPending(item: MappingPendingItem): void {
+  const segmentId = pendingSegmentId(item)
+  if (!segmentId) return
+  assignSegment.value = segmentId
+}
+
+function refreshPending(): void {
+  void bookStore.loadMappingPending(bookStore.view?.revisionId ?? null)
+}
+
 async function onAssignConfirm(payload: {
   mode: 'character' | 'new' | 'clear'
   characterId?: number
@@ -233,17 +347,53 @@ async function onAssignConfirm(payload: {
   const segmentId = assignSegment.value
   assignSegment.value = null
   if (!segmentId) return
-  await bookStore.assignSegmentSpeaker(
-    segmentId,
-    payload.mode,
-    payload.characterId,
-    payload.name,
-  )
+  try {
+    await bookStore.assignSegmentSpeaker(
+      segmentId,
+      payload.mode,
+      payload.characterId,
+      payload.name,
+    )
+    ui.notify('success', '已更新对白归属')
+    refreshPending()
+  } catch (error) {
+    ui.reportError(error, '保存归属失败')
+  }
 }
 
+/** 当前段的对白名称（对话框预选）；按 segment_id 精确查，不做文本搜索。 */
 function currentSpeakerFor(): string | null {
-  return null // 简化：对话框默认不预设当前角色
+  const segmentId = assignSegment.value
+  const chapterView = view.value
+  if (!segmentId || !chapterView) return null
+  const locator = parseSegmentId(segmentId)
+  if (!locator || locator.chapterIndex !== chapterView.chapterIndex) return null
+  const paragraph = chapterView.paragraphs.find(
+    (item) => item.paraIndex === locator.paraIndex,
+  )
+  if (!paragraph) return null
+  let count = 0
+  for (const segment of paragraph.segments) {
+    if (segment.kind !== 'dialogue') continue
+    if (count === locator.spanIndex) return segment.speaker
+    count += 1
+  }
+  return null
 }
+
+watch(
+  () => bookStore.view?.revisionId,
+  (revisionId) => {
+    void bookStore.loadMappingPending(revisionId ?? null)
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  if (!settings.loaded) {
+    void settings.loadVoices().catch(() => undefined)
+  }
+})
 
 async function onBack() {
   const ch = bookStore.viewChapterIndex >= 0 ? bookStore.viewChapterIndex : 0
@@ -319,7 +469,23 @@ async function onBack() {
         />
       </template>
       <template #right>
-        <CharacterPanel :characters="bookStore.characters" />
+        <div class="right-column">
+          <CharacterPanel
+            :characters="bookStore.characters"
+            @rename="onRenameCharacter"
+            @edit-voice="onEditCharacterVoice"
+            @preview="onPreviewCharacter"
+            @auto-assign="onAutoAssign"
+          />
+          <MappingPendingPanel
+            :items="bookStore.mappingPending"
+            :loading="bookStore.mappingLoading"
+            :error="bookStore.mappingError"
+            @locate="onLocatePending"
+            @assign="onAssignPending"
+            @refresh="refreshPending"
+          />
+        </div>
       </template>
     </Splitter>
 
@@ -329,6 +495,14 @@ async function onBack() {
       :current-speaker="currentSpeakerFor()"
       @confirm="onAssignConfirm"
       @cancel="assignSegment = null"
+    />
+    <CharacterEditDialog
+      v-if="editingCharacter"
+      :character="editingCharacter"
+      :drivers="settings.drivers"
+      :current-driver="settings.currentDriver"
+      @save="onSaveCharacter"
+      @cancel="editingCharacter = null"
     />
   </div>
 </template>
@@ -400,5 +574,17 @@ async function onBack() {
 }
 .reader-page :deep(.splitter) {
   flex: 1;
+}
+.right-column {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.right-column :deep(.character-panel) {
+  flex: 1 1 55%;
+}
+.right-column :deep(.mapping-panel) {
+  flex: 1 1 45%;
 }
 </style>

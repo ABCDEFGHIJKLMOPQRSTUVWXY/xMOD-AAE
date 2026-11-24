@@ -34,16 +34,20 @@ from .models_analysis import (
     StartAnalysisBody,
 )
 from .models_catalog import (
+    AssignedVoice,
     AssignSpeakerBody,
+    AutoAssignResult,
     Book,
     ChapterListItem,
     ChapterListResponse,
     ChapterView,
     Character,
+    MappingPendingItem,
     OkResponse,
     Paragraph,
     ParagraphSegment,
     PositionBody,
+    RenameCharacterBody,
     ViewChunk,
     VoiceBody,
 )

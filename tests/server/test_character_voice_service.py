@@ -110,6 +110,21 @@ def test_update_voice_writes_character_and_voice_map(ctx):
 
 
 # ── 自动分配只填空 ──────────────────────────────────────────────────
+def test_list_characters_includes_aliases(ctx):
+    """P4-06：别名随角色列表下发；没有别名的角色给空数组（不返回 None）。"""
+    repo = AnalysisRepository(ctx["db_path"])
+    try:
+        character = _first_character(ctx)
+        repo.add_alias(character["id"], "阿耀", "nickname", 1.0, "test")
+    finally:
+        repo.close()
+    listed = ctx["service"]().list_characters(BOOK_ID)
+    target = next(row for row in listed if row["id"] == character["id"])
+    assert "阿耀" in target["aliases"]
+    other = next(row for row in listed if row["id"] != character["id"])
+    assert other["aliases"] == []
+
+
 def test_auto_assign_only_fills_empty(ctx):
     manual_id = _make_character(ctx, "人工角色", voice="manual-voice")
     empty_id = _make_character(ctx, "待配音角色")

@@ -64,8 +64,26 @@ class CharacterVoiceService:
 
     # ── 读 ────────────────────────────────────────────────────────
     def list_characters(self, book_id: str) -> list[dict]:
+        """角色列表 + 别名（P4-06）；别名只读，不参与音色决定。"""
         self._require_book(book_id)
-        return self._store.get_characters(book_id)
+        characters = self._store.get_characters(book_id)
+        aliases: dict[int, list[str]] = {}
+        try:
+            repo = self._repo_factory()
+        except Exception:  # noqa: BLE001 - 没有分析库时退化为无别名
+            repo = None
+        if repo is not None:
+            try:
+                for row in repo.list_aliases(book_id):
+                    aliases.setdefault(int(row["character_id"]), []).append(
+                        str(row["alias"])
+                    )
+            finally:
+                repo.close()
+        return [
+            {**row, "aliases": aliases.get(int(row["id"]), [])}
+            for row in characters
+        ]
 
     # ── 音色 ──────────────────────────────────────────────────────
     def update_voice(

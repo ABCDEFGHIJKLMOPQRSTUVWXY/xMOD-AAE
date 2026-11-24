@@ -69,6 +69,13 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **段级来源**：`ParagraphSegment.speakerSource` 取 `manual` / `ai` / `null`；null 表示无归属（阅读页显示「低置信度/未知」）。
 - **进度**：`books.position.chunkIndex` 只用于保存章的位置标记与播放恢复，切章不误标。
 
+### 2.06 角色纠错与待确认记录（P4-06）
+
+- **角色列表**：`Character.aliases` 只读下发；音色仍以 `characters`/`voice_map` 为准。
+- **改名**：`PUT /api/books/{id}/characters/{cid}/name`，角色 ID 与音色不变；重名 409。
+- **自动配音**：`POST .../characters/auto-assign` 只填空白音色，返回 `{assigned, skipped}`。
+- **待确认记录**：`GET .../mapping-pending?revisionId=` 把 `revision_mapping_pending` 投影为 `MappingPendingItem`（kind/fromRef/坐标/候选/原因）；记录不隐藏，前端据此定位或人工归属。
+
 ### 2.1 修订与人工数据映射（P2-02）
 
 - **规范修订 ID 是确定性的**：`canonical:{parser_version}:{book_id}:{规范文本指纹前 16 位}`。同一解析器 + 同一规范文本重复导入命中同一修订，不重建；解析器版本变化即得到新修订。

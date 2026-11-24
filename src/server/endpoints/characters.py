@@ -15,8 +15,16 @@ from services.character_voice_service import (
 )
 
 from ..auth import require_token
-from ..contracts import AssignSpeakerBody, Character, OkResponse, VoiceBody
-from ..deps import get_character_voice_service
+from ..contracts import (
+    AssignSpeakerBody,
+    AutoAssignResult,
+    Character,
+    MappingPendingItem,
+    OkResponse,
+    RenameCharacterBody,
+    VoiceBody,
+)
+from ..deps import get_character_voice_service, get_deps
 
 router = APIRouter(prefix="/api", tags=["characters"])
 
@@ -58,6 +66,54 @@ async def update_character_voice(
             book_id, character_id, body.driver, body.voiceId, body.voiceParams
         )
     )
+
+
+@router.put(
+    "/books/{book_id}/characters/{character_id}/name",
+    dependencies=[Depends(require_token)],
+    response_model=Character,
+)
+async def rename_character(
+    book_id: str,
+    character_id: int,
+    body: RenameCharacterBody,
+):
+    """改名：角色 ID 与音色不变，只改显示名并迁移 voice_map 键。"""
+    return _call(
+        lambda service: service.rename_character(book_id, character_id, body.name)
+    )
+
+
+@router.post(
+    "/books/{book_id}/characters/auto-assign",
+    dependencies=[Depends(require_token)],
+    response_model=AutoAssignResult,
+)
+async def auto_assign_characters(book_id: str):
+    """自动配音：只填尚未配音的角色，绝不覆盖人工选择。"""
+    return _call(lambda service: service.auto_assign_missing(book_id))
+
+
+@router.get(
+    "/books/{book_id}/mapping-pending",
+    dependencies=[Depends(require_token)],
+    response_model=list[MappingPendingItem],
+)
+async def list_mapping_pending(book_id: str, revisionId: str | None = None):
+    """迁移待确认记录：默认看读侧修订，可按 revisionId 覆盖。"""
+    deps = get_deps()
+    if deps.store is None or deps.store.get_book(book_id) is None:
+        raise HTTPException(status_code=404, detail=f"书籍不存在: {book_id}")
+    repo = deps.analysis_repo
+    if repo is None:
+        return []
+    target = (revisionId or "").strip()
+    if not target:
+        reading = repo.get_reading_revision(book_id)
+        target = (reading or {}).get("revision_id") or ""
+    from services.mapping_service import MappingPendingService
+
+    return MappingPendingService(repo).list(book_id, target or None)
 
 
 @router.post(
