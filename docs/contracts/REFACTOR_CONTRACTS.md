@@ -210,6 +210,13 @@ queued → running → completed
 
 枢轴测试：`tests/server/test_playback_protocol.py`（12 条，含端点级 409 与 `applied` 标志）。
 
+### P4-07 前端接线（2026-11-24）
+
+- 引擎回调携带完整四标识；ACK 票据来自回调本身，旧资源回调不 ACK。
+- 快照恢复：播放中且有 `pendingPlayRequestId` 时按 `book/chapter/chunk` 重建 URL 与票据（`audioChunkId` 允许空）；同一请求不重复起播。
+- 自动播放拦截单独提示并支持手势恢复；失败提供从当前句重试。
+- 非活动标签页只观察，`observing` 期间禁用传输控制，接管后按快照重放。
+
 ### P3-09 追加（2026-11-22）
 
 - **章末 vs 书末**：末句有效结束且还有下一章 → 先用注入的视图加载器重建下一章，

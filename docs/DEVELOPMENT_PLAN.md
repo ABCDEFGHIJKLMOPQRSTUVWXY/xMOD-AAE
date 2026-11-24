@@ -380,11 +380,12 @@ M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事�
 
 ### P4-07 接通真实 Audio 状态、回调和标签页控制权
 
-- 状态：待开始；主责：前端；规模：L；依赖：P4-01、P3-06、P3-07、P3-09。
+- 状态：完成（2026-11-24，交付 `web/src/audio/engine.ts`（四标识回调/阻塞手势恢复）、`stores/player.ts`（身份化 ACK、快照重建与去重、接管）、`ControlBar.vue`（观察/接管、拦截恢复、失败重试）；测试 `engine.test.ts` 5 条、`player.test.ts` 9 条、`ControlBar.test.ts` 3 条）；主责：前端；规模：L；依赖：P4-01、P3-06、P3-07、P3-09。
 - 范围：`audio/engine.ts`、player store、ControlBar、SSE 接线。
 - 实施：每个资源回调和 play Promise 捕获具体播放标识；有效回调才 ACK；快照恢复同时校正实际 Audio；自动播放拦截有手势恢复；显示观察/接管状态。
 - 交付：音频引擎与竞态单元测试，实际浏览器播放用例。
 - 完成条件：旧资源回调不能冒充新任务；两个标签页不重复出声；暂停/恢复、失败重试、章末和书末行为一致；已缓存内容可在无外网时播放。
+- 落地事实：每次起播的回调携带 `PlayIdentity`（session/generation/playRequestId/audioChunkId/index），ACK 只使用产生回调的票据，被新起播取代的失败/结束回调直接丢弃；`align`→`syncEngine` 在刷新/重连后按快照的 book/chapter/chunk 重建 URL 与票据（恢复时 audioChunkId 允许空，服务端只校验其余三标识），同一请求已在播不重启、暂停态只暂停、未播放则停引擎；自动播放拦截（NotAllowedError/AbortError）与音频失败分开上报，控制条分别给「继续播放」（手势恢复）与「重试」；非活动标签页禁用传输控制并显示「接管播放」，接管后用返回快照重放；离线播放由 P3-07/09 的本地缓存与 `/api/audio/...` 文件路径保证。
 
 ### P4-08 完成 Web 全流程与生产构建验收
 

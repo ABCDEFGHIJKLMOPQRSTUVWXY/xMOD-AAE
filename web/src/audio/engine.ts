@@ -1,81 +1,170 @@
-// HTMLAudio 顺序播放引擎。
+// HTMLAudio 顺序播放引擎（P4-07）。
 //
-// 消费服务端 `play` 事件（url/rate），本地真实起播/自然结束/出错时回注
-// ack（chunk-started/chunk-ended/audio-error）。playbackRate 即服务端
-// speed；暂停/继续/停止由 `play` 之外的事件驱动。generation 号防陈旧
-// 资源事件（seek/快速切句）误报。
-import { getToken } from '../api/client'
+// 每次起播都带服务端下发的四标识（session/generation/playRequestId/audioChunkId）。
+// 回调只回传**产生它的那次起播**的标识，上层据此决定是否 ACK；被浏览器拦截的
+// 自动播放单独上报（onBlocked），由用户手势恢复，不把拦截误报成音频失败。
+import { withToken } from '../api/client'
+
+export interface PlayIdentity {
+  sessionId: string
+  generation: number
+  playRequestId: string
+  audioChunkId: string
+  index: number
+}
+
+export type PlayOutcome = 'playing' | 'blocked' | 'failed'
 
 export interface EngineHooks {
-  onStarted: (index: number) => void
-  onEnded: (index: number) => void
-  onError: (index: number, message: string) => void
+  onStarted: (identity: PlayIdentity) => void
+  onEnded: (identity: PlayIdentity) => void
+  onError: (identity: PlayIdentity, message: string) => void
+  onBlocked: (identity: PlayIdentity) => void
 }
 
-interface PlayTask {
-  index: number
+export interface AudioEngineOptions {
+  /** 测试注入：默认 new Audio()。 */
+  createAudio?: () => HTMLAudioElement
+}
+
+interface PlayTask extends PlayIdentity {
   gen: number
+  url: string
+  rate: number
+  started: boolean
 }
 
-function withToken(url: string): string {
-  const u = new URL(url, window.location.origin)
-  u.searchParams.set('token', getToken())
-  return u.toString()
+function isBlockedError(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name
+  return name === 'NotAllowedError' || name === 'AbortError'
 }
 
 export class AudioEngine {
   private audio: HTMLAudioElement | null = null
   private hooks: EngineHooks
+  private options: AudioEngineOptions
   private task: PlayTask | null = null
   private gen = 0
-  private startedGen = -1
   private volume = 0.8
+  private blocked = false
 
-  constructor(hooks: EngineHooks) {
+  constructor(hooks: EngineHooks, options: AudioEngineOptions = {}) {
     this.hooks = hooks
+    this.options = options
   }
 
   private ensure(): HTMLAudioElement {
     if (this.audio) return this.audio
-    const audio = new Audio()
+    const audio = this.options.createAudio ? this.options.createAudio() : new Audio()
     audio.preload = 'auto'
     audio.volume = this.volume
-
-    audio.addEventListener('playing', () => {
-      const task = this.task
-      if (task && task.gen !== this.startedGen) {
-        this.startedGen = task.gen
-        this.hooks.onStarted(task.index)
-      }
-    })
-
-    audio.addEventListener('ended', () => {
-      const task = this.task
-      this.task = null
-      if (task) this.hooks.onEnded(task.index)
-    })
-
-    audio.addEventListener('error', () => {
-      const task = this.task
-      if (task) this.hooks.onError(task.index, '音频加载或播放失败')
-    })
-
+    audio.addEventListener('playing', () => this.handlePlaying())
+    audio.addEventListener('ended', () => this.handleEnded())
+    audio.addEventListener('error', () => this.handleError())
     this.audio = audio
     return audio
   }
 
-  /** 请求播放某 chunk（服务端已确认音频就绪）。 */
-  play(index: number, url: string, rate: number, volume: number): void {
+  private identityOf(task: PlayTask): PlayIdentity {
+    return {
+      sessionId: task.sessionId,
+      generation: task.generation,
+      playRequestId: task.playRequestId,
+      audioChunkId: task.audioChunkId,
+      index: task.index,
+    }
+  }
+
+  private handlePlaying(): void {
+    const task = this.task
+    if (!task || task.started) return
+    task.started = true
+    this.blocked = false
+    this.hooks.onStarted(this.identityOf(task))
+  }
+
+  private handleEnded(): void {
+    const task = this.task
+    if (!task) return
+    this.task = null
+    this.hooks.onEnded(this.identityOf(task))
+  }
+
+  private handleError(): void {
+    const task = this.task
+    if (!task) return
+    this.hooks.onError(this.identityOf(task), '音频加载或播放失败')
+  }
+
+  /** 请求播放某 chunk（服务端已确认音频就绪）；回调携带本次起播标识。 */
+  play(
+    identity: PlayIdentity,
+    url: string,
+    rate: number,
+    volume: number,
+  ): Promise<PlayOutcome> {
     const audio = this.ensure()
-    const gen = ++this.gen
-    this.task = { index, gen }
+    const task: PlayTask = {
+      ...identity,
+      gen: ++this.gen,
+      url,
+      rate,
+      started: false,
+    }
+    this.task = task
+    this.blocked = false
     this.volume = volume
     audio.volume = volume
     audio.playbackRate = rate
     audio.src = withToken(url)
-    audio.play().catch(() => {
-      this.hooks.onError(index, '自动播放被浏览器拦截，请点击页面任意处后重试')
-    })
+
+    let attempt: Promise<void> | undefined
+    try {
+      attempt = audio.play()
+    } catch {
+      attempt = undefined
+    }
+    if (!attempt || typeof attempt.then !== 'function') {
+      return Promise.resolve('playing')
+    }
+    return attempt.then(
+      () => 'playing',
+      (error: unknown) => {
+        // 已换成新任务：旧任务的失败不得冒充当前任务。
+        if (this.task !== task) return 'failed'
+        if (isBlockedError(error)) {
+          this.blocked = true
+          this.hooks.onBlocked(this.identityOf(task))
+          return 'blocked'
+        }
+        this.hooks.onError(this.identityOf(task), '音频加载或播放失败')
+        return 'failed'
+      },
+    )
+  }
+
+  /** 用户手势恢复被拦截的自动播放（同一任务，不重新起播）。 */
+  resumeWithGesture(): Promise<PlayOutcome> {
+    const task = this.task
+    const audio = this.audio
+    if (!task || !audio) return Promise.resolve('failed')
+    let attempt: Promise<void> | undefined
+    try {
+      attempt = audio.play()
+    } catch {
+      attempt = undefined
+    }
+    if (!attempt || typeof attempt.then !== 'function') {
+      this.blocked = false
+      return Promise.resolve('playing')
+    }
+    return attempt.then(
+      () => {
+        this.blocked = false
+        return 'playing'
+      },
+      () => 'failed',
+    )
   }
 
   pause(): void {
@@ -83,9 +172,8 @@ export class AudioEngine {
   }
 
   resume(): void {
-    if (this.audio) {
-      void this.audio.play().catch(() => undefined)
-    }
+    if (!this.audio) return
+    void this.audio.play().catch(() => undefined)
   }
 
   setRate(rate: number): void {
@@ -93,8 +181,9 @@ export class AudioEngine {
   }
 
   stop(): void {
-    this.gen++
+    this.gen += 1
     this.task = null
+    this.blocked = false
     if (this.audio) {
       this.audio.pause()
       this.audio.removeAttribute('src')
@@ -105,5 +194,17 @@ export class AudioEngine {
   setVolume(volume: number): void {
     this.volume = volume
     if (this.audio) this.audio.volume = volume
+  }
+
+  get currentIdentity(): PlayIdentity | null {
+    return this.task ? this.identityOf(this.task) : null
+  }
+
+  get isPlaying(): boolean {
+    return !!this.task && !!this.audio && !this.audio.paused
+  }
+
+  get isBlocked(): boolean {
+    return this.blocked
   }
 }

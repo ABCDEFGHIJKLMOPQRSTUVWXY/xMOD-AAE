@@ -1,9 +1,9 @@
-// 播放会话 store：服务端 PlaybackSnapshot + 类型化 SSE 事件对齐。
+// 播放会话 store：服务端 PlaybackSnapshot + 类型化 SSE 事件对齐（P4-07）。
 //
-// 事件驱动唯一数据源：App 维护单一 SSE 连接，把 playback 事件按事件名分发到
-// applyEvent；断线重连（onopen）后拉取 /playback/state 快照对齐。
-// 每个事件的 data 类型来自契约产物 EventPayloadMap（后端 events.py 定义），
-// 因此这里不再有 PlaybackEvent 这种「任意字段袋子」，也不需要把事件载荷断言掉类型。
+// 每个播放动作都带四标识（session/generation/playRequestId/audioChunkId）：
+// - 引擎回调只回传产生它的那次起播标识；只有与当前待确认指令一致才 ACK；
+// - 快照恢复（刷新/重连）会按快照重建 URL 与票据，把实际 Audio 校正到服务端状态；
+// - 单活动标签页：非活动标签页只观察，显式接管后才允许推进正文。
 import { defineStore } from 'pinia'
 import { describeError } from '../app/errors'
 import { asVersioned } from '../app/events'
@@ -11,6 +11,7 @@ import { apiGet, apiPost, getClientId } from '../api/client'
 import { fetchPlaybackSnapshot } from '../api/sse'
 import type { AckResult, EventPayloadMap, PlaybackSnapshot } from '../api/types'
 import { AudioEngine } from '../audio/engine'
+import type { PlayIdentity, PlayOutcome } from '../audio/engine'
 import { useUiStore } from './ui'
 
 /** 本 store 消费的播放事件子集（其余事件由其他 store/组件处理）。 */
@@ -28,39 +29,38 @@ export type PlaybackEventName =
   | 'chapter_finished'
   | 'playback_error'
 
-/** 一次起播的待确认指令（P3-06）：ACK 带回去，服务端按票据校验。 */
-export interface PlaybackTicket {
-  sessionId: string
-  generation: number
-  playRequestId: string
-  audioChunkId: string
+export interface LastPlay {
+  identity: PlayIdentity
+  url: string
+  rate: number
 }
 
 interface PlayerState {
   snapshot: PlaybackSnapshot
-  pending: PlaybackTicket | null
+  pending: PlayIdentity | null
   connected: boolean
   currentParaIndex: number | null
   currentStart: number | null
   currentEnd: number | null
-  lastPlayUrl: string | null
-  lastRate: number
+  lastPlay: LastPlay | null
   bufferingIndex: number | null
+  blocked: boolean
   error: string | null
 }
 
 /** applyEvent 的接收者：只要求事件真正用到的字段，避免与 Pinia 实例类型互相引用。 */
 interface PlayerTarget {
   snapshot: PlaybackSnapshot
-  pending: PlaybackTicket | null
+  pending: PlayIdentity | null
   currentParaIndex: number | null
   currentStart: number | null
   currentEnd: number | null
-  lastPlayUrl: string | null
-  lastRate: number
   bufferingIndex: number | null
+  blocked: boolean
   error: string | null
+  lastPlay: LastPlay | null
   ensureEngine(): AudioEngine
+  syncEngine(): void
 }
 
 // HTMLAudio 引擎做成模块级非响应式单例，避免 Pinia unwrap 与 class 私有成员冲突。
@@ -86,6 +86,16 @@ const emptySnapshot = (): PlaybackSnapshot => ({
   error: null,
 })
 
+function identityOf(event: EventPayloadMap['play']): PlayIdentity {
+  return {
+    sessionId: event.sessionId,
+    generation: event.generation,
+    playRequestId: event.playRequestId,
+    audioChunkId: event.audioChunkId,
+    index: event.index,
+  }
+}
+
 // 事件 → 状态变更：键与载荷类型一一绑定，新增字段在这里就能被类型检查抓到。
 const PLAYBACK_APPLIERS: {
   [K in PlaybackEventName]: (target: PlayerTarget, data: EventPayloadMap[K]) => void
@@ -98,6 +108,9 @@ const PLAYBACK_APPLIERS: {
       t.currentParaIndex = null
       t.currentStart = null
       t.currentEnd = null
+      t.pending = null
+      t.lastPlay = null
+      t.blocked = false
       t.ensureEngine().stop()
     }
   },
@@ -113,17 +126,21 @@ const PLAYBACK_APPLIERS: {
     t.snapshot.totalChunks = d.total
   },
   play: (t, d) => {
-    t.pending = {
-      sessionId: d.sessionId,
-      generation: d.generation,
-      playRequestId: d.playRequestId,
-      audioChunkId: d.audioChunkId,
-    }
-    t.lastPlayUrl = d.url
-    t.lastRate = d.rate
+    const identity = identityOf(d)
+    t.pending = identity
+    t.lastPlay = { identity, url: d.url, rate: d.rate }
     t.snapshot.playing = true
     t.snapshot.paused = false
-    t.ensureEngine().play(d.index, d.url, d.rate, t.snapshot.volume)
+    t.blocked = false
+    const engine = t.ensureEngine()
+    // 快照恢复已经按同一请求起播：不要因为 SSE 的 play 事件重复从头播放。
+    if (engine.currentIdentity?.playRequestId === identity.playRequestId) return
+    void engine
+      .play(identity, d.url, d.rate, t.snapshot.volume)
+      .then((outcome: PlayOutcome) => {
+        if (outcome === 'blocked') t.blocked = true
+        if (outcome === 'failed' && !t.error) t.error = '音频播放失败'
+      })
   },
   buffering: (t, d) => {
     t.bufferingIndex = d.index
@@ -141,12 +158,16 @@ const PLAYBACK_APPLIERS: {
     t.snapshot.paused = false
     t.ensureEngine().setRate(t.snapshot.speed)
     t.ensureEngine().resume()
+    // 刷新后在暂停态恢复：引擎里没有旧任务，按快照重建。
+    t.syncEngine()
   },
   stop: (t) => {
     t.snapshot.playing = false
     t.snapshot.paused = false
     t.bufferingIndex = null
     t.pending = null
+    t.lastPlay = null
+    t.blocked = false
     t.ensureEngine().stop()
   },
   playback_finished: (t) => {
@@ -154,6 +175,8 @@ const PLAYBACK_APPLIERS: {
     t.snapshot.paused = false
     t.bufferingIndex = null
     t.pending = null
+    t.lastPlay = null
+    t.blocked = false
     t.ensureEngine().stop()
   },
   chapter_finished: () => {
@@ -162,6 +185,9 @@ const PLAYBACK_APPLIERS: {
   playback_error: (t, d) => {
     t.snapshot.playing = false
     t.error = d.message || '播放出错'
+    t.blocked = false
+    t.pending = null
+    t.ensureEngine().stop()
   },
 }
 
@@ -173,9 +199,9 @@ export const usePlayerStore = defineStore('player', {
     currentParaIndex: null,
     currentStart: null,
     currentEnd: null,
-    lastPlayUrl: null,
-    lastRate: 1,
+    lastPlay: null,
     bufferingIndex: null,
+    blocked: false,
     error: null,
   }),
 
@@ -196,29 +222,100 @@ export const usePlayerStore = defineStore('player', {
   },
 
   actions: {
-    /** 应用服务端快照（断线重连/初次连接后对齐）。 */
-    align(snapshot: PlaybackSnapshot): void {
-      this.snapshot = snapshot
-      this.error = snapshot.error
-    },
-
     ensureEngine(): AudioEngine {
       if (!engineInstance) {
         const store = this
         engineInstance = new AudioEngine({
-          onStarted: (index) => {
-            void store.ackStarted(index).catch(() => undefined)
+          onStarted: (identity) => {
+            if (store.isCurrentIdentity(identity)) {
+              void store.ackStarted(identity).catch(() => undefined)
+            }
           },
-          onEnded: (index) => {
-            void store.ackEnded(index).catch(() => undefined)
+          onEnded: (identity) => {
+            if (store.isCurrentIdentity(identity)) {
+              void store.ackEnded(identity).catch(() => undefined)
+            }
           },
-          onError: (index, message) => {
+          onError: (identity, message) => {
+            if (!store.isCurrentIdentity(identity)) return
             store.error = message
-            void store.ackAudioError(index, message).catch(() => undefined)
+            void store.ackAudioError(identity, message).catch(() => undefined)
+          },
+          onBlocked: (identity) => {
+            if (store.isCurrentIdentity(identity)) store.blocked = true
           },
         })
       }
       return engineInstance
+    },
+
+    isCurrentIdentity(identity: PlayIdentity): boolean {
+      return this.pending?.playRequestId === identity.playRequestId
+    },
+
+    /** 应用服务端快照（断线重连/初始加载后对齐），并把实际 Audio 校正过去。 */
+    align(snapshot: PlaybackSnapshot): void {
+      this.snapshot = snapshot
+      this.error = snapshot.error
+      this.syncEngine()
+    },
+
+    identityFromSnapshot(): PlayIdentity | null {
+      const snapshot = this.snapshot
+      if (!snapshot.pendingPlayRequestId) return null
+      return {
+        sessionId: snapshot.sessionId,
+        generation: snapshot.generation,
+        playRequestId: snapshot.pendingPlayRequestId,
+        // 恢复时不知道 audioChunkId；服务端允许空值，只校验其余三标识。
+        audioChunkId: '',
+        index: snapshot.chunkIndex,
+      }
+    },
+
+    urlForSnapshot(): string | null {
+      const snapshot = this.snapshot
+      if (!snapshot.bookId) return null
+      return (
+        `/api/audio/books/${snapshot.bookId}/chapters/` +
+        `${snapshot.chapterIndex}/chunks/${snapshot.chunkIndex}`
+      )
+    },
+
+    /**
+     * 快照 → 实际 Audio。三种情况：
+     * 1. 未加载/未播放：停掉引擎；
+     * 2. 暂停：暂停引擎（没有任务时保持静默，等 resume 再重建）；
+     * 3. 播放中且有待确认指令：同一请求号则恢复/继续，否则按快照 URL 重建。
+     */
+    syncEngine(): void {
+      const engine = this.ensureEngine()
+      const snapshot = this.snapshot
+      if (!snapshot.loaded || !snapshot.playing) {
+        engine.stop()
+        this.blocked = false
+        return
+      }
+      if (snapshot.paused) {
+        engine.pause()
+        return
+      }
+      const identity = this.identityFromSnapshot()
+      if (!identity) return
+      const current = engine.currentIdentity
+      if (current && current.playRequestId === identity.playRequestId) {
+        if (!engine.isPlaying && !this.blocked) engine.resume()
+        return
+      }
+      const url = this.urlForSnapshot()
+      if (!url) return
+      this.pending = identity
+      this.lastPlay = { identity, url, rate: snapshot.speed }
+      void engine
+        .play(identity, url, snapshot.speed, snapshot.volume)
+        .then((outcome: PlayOutcome) => {
+          if (outcome === 'blocked') this.blocked = true
+        })
     },
 
     async refreshState(): Promise<void> {
@@ -229,7 +326,7 @@ export const usePlayerStore = defineStore('player', {
     onReconnected(): void {
       this.connected = true
       void fetchPlaybackSnapshot()
-        .then((s) => this.align(s))
+        .then((snapshot) => this.align(snapshot))
         .catch(() => undefined)
     },
 
@@ -269,11 +366,23 @@ export const usePlayerStore = defineStore('player', {
     /** 显式接管播放控制权（P3-06 takeover）：旧标签页代次立即失效。 */
     async takeover(): Promise<void> {
       try {
-        await apiPost('/playback/takeover', { clientId: getClientId() })
-        await this.refreshState()
+        const snapshot = await apiPost<PlaybackSnapshot>('/playback/takeover', {
+          clientId: getClientId(),
+        })
+        this.align(snapshot)
         useUiStore().notify('success', '已接管播放控制权')
       } catch (error) {
         this.reportCommandError(error)
+      }
+    },
+
+    /** 浏览器拦截自动播放后，由用户手势恢复（同一任务，不重新起播）。 */
+    async resumeBlocked(): Promise<void> {
+      const outcome = await this.ensureEngine().resumeWithGesture()
+      if (outcome === 'playing') {
+        this.blocked = false
+      } else if (outcome === 'failed') {
+        this.blocked = true
       }
     },
 
@@ -358,38 +467,35 @@ export const usePlayerStore = defineStore('player', {
       }
     },
 
-    // ── 客户端 ack（HTMLAudio 引擎回注；带票据即严格校验）────────
-    ticketBody(): Record<string, unknown> {
-      const ticket = this.pending
-      return ticket
-        ? {
-            sessionId: ticket.sessionId,
-            generation: ticket.generation,
-            playRequestId: ticket.playRequestId,
-            audioChunkId: ticket.audioChunkId,
-          }
-        : {}
+    // ── 客户端 ack：票据来自产生回调的那次起播 ─────────────────
+    ticketFrom(identity: PlayIdentity): Record<string, unknown> {
+      return {
+        sessionId: identity.sessionId,
+        generation: identity.generation,
+        playRequestId: identity.playRequestId,
+        audioChunkId: identity.audioChunkId,
+      }
     },
 
-    async ackStarted(index: number): Promise<void> {
+    async ackStarted(identity: PlayIdentity): Promise<void> {
       await apiPost<AckResult>('/playback/ack/chunk-started', {
-        index,
-        ...this.ticketBody(),
+        index: identity.index,
+        ...this.ticketFrom(identity),
       })
     },
 
-    async ackEnded(index: number): Promise<void> {
+    async ackEnded(identity: PlayIdentity): Promise<void> {
       await apiPost<AckResult>('/playback/ack/chunk-ended', {
-        index,
-        ...this.ticketBody(),
+        index: identity.index,
+        ...this.ticketFrom(identity),
       })
     },
 
-    async ackAudioError(index: number, message = ''): Promise<void> {
+    async ackAudioError(identity: PlayIdentity, message = ''): Promise<void> {
       await apiPost<AckResult>('/playback/ack/audio-error', {
-        index,
+        index: identity.index,
         message,
-        ...this.ticketBody(),
+        ...this.ticketFrom(identity),
       })
     },
   },
