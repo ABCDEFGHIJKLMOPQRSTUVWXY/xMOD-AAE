@@ -1,0 +1,14 @@
+{
+  "state": "cancelled",
+  "phase": "cancelled",
+  "jobId": "job-8f21",
+  "kind": "full",
+  "bookId": "fixture-book",
+  "segmentIds": [],
+  "current": 12,
+  "total": 48,
+  "message": "已取消",
+  "error": null,
+  "resultCount": 3,
+  "cancelSeq": 2
+}

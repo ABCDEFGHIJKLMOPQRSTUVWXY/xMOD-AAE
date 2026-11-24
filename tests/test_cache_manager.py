@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
 import re
+import shutil
 import time
 
 from tts_engine.cache_manager import CacheManager
@@ -121,6 +122,30 @@ class TestCacheManager:
 
     def test_empty_cache_size_mb_zero(self, tmp_cache):
         assert tmp_cache.get_cache_size_mb() == 0.0
+
+    def test_key_locks_are_reclaimed_after_synthesis(self, tmp_cache):
+        """per-key 锁只应在合成期间存在：长篇正文不能常驻上万把锁。"""
+        tmp_cache.get_or_synthesize_result("a", "v", 1.0, _fake_synthesize_success)
+        tmp_cache.get_or_synthesize_result("b", "v", 1.0, _fake_synthesize_failure)
+
+        assert tmp_cache._key_locks == {}
+
+    def test_key_lock_is_reclaimed_when_synthesis_raises(self, tmp_cache):
+        def boom(*args, **kwargs):
+            raise RuntimeError("driver exploded")
+
+        result = tmp_cache.get_or_synthesize_result("x", "v", 1.0, boom)
+
+        assert result.ok is False
+        assert tmp_cache._key_locks == {}
+
+    def test_cache_operations_tolerate_deleted_directory(self, tmp_cache):
+        """缓存目录运行期被外部删除：统计/清理/淘汰不得抛异常。"""
+        shutil.rmtree(tmp_cache.cache_dir)
+
+        assert tmp_cache.get_cache_size_mb() == 0.0
+        tmp_cache.clear_cache()
+        tmp_cache.enforce_size_limit()
 
 
 def _fake_synth_wav_sibling(text: str, voice: str, output_path: str,

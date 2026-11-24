@@ -138,6 +138,11 @@ class ReaderService:
                     revision_id=revision["revision_id"],
                     revision_kind=CANONICAL_KIND,
                 )
+            # legacy 书也带回读侧修订：DTO 要能显示“当前按哪个修订在读”
+            reading_revision_id = (revision or {}).get("revision_id") or book.get(
+                "current_revision_id"
+            )
+            reading_revision_kind = (revision or {}).get("revision_kind") or "legacy"
         finally:
             repo.close()
 
@@ -159,7 +164,25 @@ class ReaderService:
             voice_meta=voice_meta,
             position=position,
             characters=characters,
+            revision_id=reading_revision_id,
+            revision_kind=reading_revision_kind,
         )
+
+    # ── 章节列表（路由不再自己拼 DTO）────────────────────────────
+    def build_chapter_list(self, book_id: str) -> dict[str, Any]:
+        """章节列表 DTO：标题 + 当前位置 + 读侧修订（供前端显示修订不匹配）。"""
+        data = self.open_book(book_id)
+        return {
+            "bookId": book_id,
+            "totalChapters": data.total_chapters,
+            "chapterIndex": data.position[0],
+            "revisionId": data.revision_id,
+            "revisionKind": data.revision_kind,
+            "chapters": [
+                {"index": index, "title": chapter["title"]}
+                for index, chapter in enumerate(data.chapters)
+            ],
+        }
 
     # ── 章节视图 ─────────────────────────────────────────────────
     def chapter_titles(self, book_id: str) -> list[str]:
@@ -230,6 +253,8 @@ class ReaderService:
             "chapterIndex": chapter_index,
             "title": chapter["title"],
             "totalChapters": len(data.chapters),
+            "revisionId": data.revision_id,
+            "revisionKind": data.revision_kind,
             "paragraphs": paragraph_items,
             "chunks": chunks,
         }
@@ -323,6 +348,8 @@ class ReaderService:
             "chapterIndex": chapter_index,
             "title": chapter["title"],
             "totalChapters": len(data.chapters),
+            "revisionId": data.revision_id,
+            "revisionKind": data.revision_kind,
             "paragraphs": paragraph_items,
             "chunks": chunks,
         }

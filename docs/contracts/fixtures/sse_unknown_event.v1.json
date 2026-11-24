@@ -1,0 +1,7 @@
+{
+  "note": "前向兼容样例：前端必须忽略未知事件名，不写 store、不报错。",
+  "event": "future_event",
+  "data": {
+    "anything": 1
+  }
+}

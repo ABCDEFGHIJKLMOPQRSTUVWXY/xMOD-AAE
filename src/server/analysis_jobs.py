@@ -192,12 +192,8 @@ class DefaultJobPublisher:
         self._emit("characters_updated", {"bookId": book_id})
         self._emit("chapters_changed", {"bookId": book_id})
         session = deps.playback
-        if session is not None and session.book_id == book_id:
-            with session._lock:
-                session.stop_locked()
-                session.book_id = ""
-                session.chunks = []
-                session.chapter_index = 0
+        if session is not None and session.is_loaded(book_id):
+            session.unload()  # 分析结果已替换正文：停播并清空装载状态
 
 
 class AnalysisJobManager:
@@ -336,6 +332,24 @@ class AnalysisJobManager:
             return True
         thread.join(timeout)
         return not thread.is_alive()
+
+    def shutdown(self, timeout: float = 5.0) -> bool:
+        """应用退出：请求取消 + 有界等待；线程没退出就把任务标成 interrupted。
+
+        返回线程是否在超时内退出。被标 interrupted 的任务保留在库里（下次启动可
+        「继续」），不会被当成成功或删除。
+        """
+        self.cancel()
+        if self.wait_for_idle(timeout):
+            return True
+        with self._lock:
+            job = self._job
+        if job is not None:
+            try:
+                self._finish(job, "interrupted", message="服务退出，任务中断")
+            except Exception:  # noqa: BLE001 - 退出路径不抛异常
+                pass
+        return False
 
     def status(self) -> dict:
         repo = self._repo()

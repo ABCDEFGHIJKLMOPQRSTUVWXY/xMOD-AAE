@@ -1,0 +1,2540 @@
+{
+  "$defs": {
+    "AckResult": {
+      "description": "ACK 处理结果：``applied=false`` 表示这条 ACK 被丢弃（没有推进正文）。",
+      "properties": {
+        "applied": {
+          "title": "Applied",
+          "type": "boolean"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ok",
+        "applied",
+        "reason",
+        "version"
+      ],
+      "title": "AckResult",
+      "type": "object"
+    },
+    "AnalysisDoneEvent": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "full",
+            "reanalyze"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "bookId",
+        "kind",
+        "count"
+      ],
+      "title": "AnalysisDoneEvent",
+      "type": "object"
+    },
+    "AnalysisProgressEvent": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "current": {
+          "title": "Current",
+          "type": "integer"
+        },
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "jobId",
+        "bookId",
+        "current",
+        "total",
+        "message"
+      ],
+      "title": "AnalysisProgressEvent",
+      "type": "object"
+    },
+    "AnalysisStartResponse": {
+      "description": "POST /api/analysis/start|reanalyze 的返回（reanalyze 额外带 segmentIds）。",
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "full",
+            "reanalyze"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "queued",
+            "running",
+            "cancelling",
+            "completed",
+            "partial",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "segmentIds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segmentids"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "done",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "phase",
+        "jobId",
+        "kind",
+        "bookId"
+      ],
+      "title": "AnalysisStartResponse",
+      "type": "object"
+    },
+    "AnalysisStatus": {
+      "description": "GET /api/analysis/status 与 cancel 的返回（fixture: analysis_job.v1.json）。",
+      "properties": {
+        "bookId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bookid"
+        },
+        "cancelSeq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cancelseq"
+        },
+        "cancelling": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cancelling"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "interrupted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interrupted"
+        },
+        "jobId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobid"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "full",
+                "reanalyze"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "cancelling",
+                "completed",
+                "partial",
+                "failed",
+                "cancelled",
+                "interrupted"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        },
+        "resultCount": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resultcount"
+        },
+        "segmentIds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segmentids"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "done",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "AnalysisStatus",
+      "type": "object"
+    },
+    "AnalysisStatusEvent": {
+      "description": "SSE analysis_status 载荷。\n\n比 AnalysisStatus 少：status 快照带 segmentIds/cancelSeq，事件不带；\ncancel 立即广播的事件也省略 current/total/message/error/resultCount。",
+      "properties": {
+        "bookId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bookid"
+        },
+        "cancelling": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cancelling"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "jobId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobid"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "full",
+                "reanalyze"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "cancelling",
+                "completed",
+                "partial",
+                "failed",
+                "cancelled",
+                "interrupted"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        },
+        "resultCount": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resultcount"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "done",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "AnalysisStatusEvent",
+      "type": "object"
+    },
+    "AssignSpeakerBody": {
+      "description": "POST /api/books/{id}/segments/{sid}/speaker 请求体。",
+      "properties": {
+        "characterId": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Characterid"
+        },
+        "mode": {
+          "enum": [
+            "character",
+            "new",
+            "clear"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "AssignSpeakerBody",
+      "type": "object"
+    },
+    "AudioPendingResponse": {
+      "description": "音频未就绪（HTTP 404 + {pending:true}，客户端据此进入等待态）。",
+      "properties": {
+        "pending": {
+          "const": true,
+          "title": "Pending",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pending"
+      ],
+      "title": "AudioPendingResponse",
+      "type": "object"
+    },
+    "AudioPreviewBody": {
+      "description": "音色试听请求：只给文本/音色/驱动，不进入正文队列。",
+      "properties": {
+        "driver": {
+          "default": "edge-tts",
+          "title": "Driver",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "voiceId": {
+          "minLength": 1,
+          "title": "Voiceid",
+          "type": "string"
+        },
+        "voiceParams": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voiceparams"
+        }
+      },
+      "required": [
+        "text",
+        "voiceId"
+      ],
+      "title": "AudioPreviewBody",
+      "type": "object"
+    },
+    "AudioPreviewResult": {
+      "description": "试听结果：缓存键即 download URL 的一部分。",
+      "properties": {
+        "cached": {
+          "title": "Cached",
+          "type": "boolean"
+        },
+        "chunkId": {
+          "title": "Chunkid",
+          "type": "string"
+        },
+        "durationMs": {
+          "title": "Durationms",
+          "type": "number"
+        },
+        "format": {
+          "title": "Format",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunkId",
+        "url",
+        "format",
+        "durationMs",
+        "cached"
+      ],
+      "title": "AudioPreviewResult",
+      "type": "object"
+    },
+    "Book": {
+      "description": "书架条目（books 行 → API 形状，position 拆成 chapterIndex/chunkIndex）。",
+      "properties": {
+        "chapterIndex": {
+          "title": "Chapterindex",
+          "type": "integer"
+        },
+        "chunkIndex": {
+          "title": "Chunkindex",
+          "type": "integer"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Createdat"
+        },
+        "filepath": {
+          "title": "Filepath",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revisionid"
+        },
+        "revisionKind": {
+          "title": "Revisionkind",
+          "type": "string"
+        },
+        "sourceMissing": {
+          "title": "Sourcemissing",
+          "type": "boolean"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "filepath",
+        "chapterIndex",
+        "chunkIndex",
+        "createdAt",
+        "revisionId",
+        "revisionKind",
+        "sourceMissing"
+      ],
+      "title": "Book",
+      "type": "object"
+    },
+    "BookScopedEvent": {
+      "description": "只带书 ID 的刷新事件（characters_updated）。",
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bookId"
+      ],
+      "title": "BookScopedEvent",
+      "type": "object"
+    },
+    "CacheClearResponse": {
+      "properties": {
+        "cleared": {
+          "title": "Cleared",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cleared"
+      ],
+      "title": "CacheClearResponse",
+      "type": "object"
+    },
+    "CacheInfo": {
+      "properties": {
+        "dir": {
+          "title": "Dir",
+          "type": "string"
+        },
+        "files": {
+          "title": "Files",
+          "type": "integer"
+        },
+        "maxSizeMb": {
+          "title": "Maxsizemb",
+          "type": "number"
+        },
+        "sizeMb": {
+          "title": "Sizemb",
+          "type": "number"
+        }
+      },
+      "required": [
+        "dir",
+        "files",
+        "sizeMb",
+        "maxSizeMb"
+      ],
+      "title": "CacheInfo",
+      "type": "object"
+    },
+    "ChapterListItem": {
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "title"
+      ],
+      "title": "ChapterListItem",
+      "type": "object"
+    },
+    "ChapterListResponse": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "chapterIndex": {
+          "title": "Chapterindex",
+          "type": "integer"
+        },
+        "chapters": {
+          "items": {
+            "$ref": "#/$defs/ChapterListItem"
+          },
+          "title": "Chapters",
+          "type": "array"
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revisionid"
+        },
+        "revisionKind": {
+          "title": "Revisionkind",
+          "type": "string"
+        },
+        "totalChapters": {
+          "title": "Totalchapters",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bookId",
+        "totalChapters",
+        "chapterIndex",
+        "revisionId",
+        "revisionKind",
+        "chapters"
+      ],
+      "title": "ChapterListResponse",
+      "type": "object"
+    },
+    "ChapterView": {
+      "description": "章节视图（黄金契约：docs/contracts/fixtures/chapter_view.v1.json）。",
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "chapterIndex": {
+          "title": "Chapterindex",
+          "type": "integer"
+        },
+        "chunks": {
+          "items": {
+            "$ref": "#/$defs/ViewChunk"
+          },
+          "title": "Chunks",
+          "type": "array"
+        },
+        "paragraphs": {
+          "items": {
+            "$ref": "#/$defs/Paragraph"
+          },
+          "title": "Paragraphs",
+          "type": "array"
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revisionid"
+        },
+        "revisionKind": {
+          "title": "Revisionkind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "totalChapters": {
+          "title": "Totalchapters",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bookId",
+        "chapterIndex",
+        "title",
+        "totalChapters",
+        "revisionId",
+        "revisionKind",
+        "paragraphs",
+        "chunks"
+      ],
+      "title": "ChapterView",
+      "type": "object"
+    },
+    "ChaptersChangedEvent": {
+      "description": "章节结构或当前章变化。\n\n续章时带目标章 chapterIndex（前端据此跟随）；分析/人工归属引起的整书\n刷新没有单一目标章，chapterIndex 省略。",
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "chapterIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapterindex"
+        }
+      },
+      "required": [
+        "bookId"
+      ],
+      "title": "ChaptersChangedEvent",
+      "type": "object"
+    },
+    "Character": {
+      "description": "角色行（SELECT * FROM characters 的线上形状）。\n\n含 profile_json 等前端未消费字段：冻结的是**后端真实输出**，前端可只读\n其中一部分。",
+      "properties": {
+        "age_group": {
+          "title": "Age Group",
+          "type": "string"
+        },
+        "appearance_count": {
+          "title": "Appearance Count",
+          "type": "integer"
+        },
+        "book_id": {
+          "title": "Book Id",
+          "type": "string"
+        },
+        "canonical_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Canonical Name"
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Created At"
+        },
+        "driver": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Driver"
+        },
+        "first_seen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "First Seen"
+        },
+        "gender": {
+          "title": "Gender",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "last_seen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Seen"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "personality": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Personality",
+          "type": "array"
+        },
+        "pinned": {
+          "title": "Pinned",
+          "type": "integer"
+        },
+        "profile_json": {
+          "title": "Profile Json",
+          "type": "string"
+        },
+        "role_type": {
+          "title": "Role Type",
+          "type": "string"
+        },
+        "speaking_style": {
+          "title": "Speaking Style",
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Status"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "voice_id": {
+          "title": "Voice Id",
+          "type": "string"
+        },
+        "voice_params": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Voice Params"
+        }
+      },
+      "required": [
+        "id",
+        "book_id",
+        "name",
+        "gender",
+        "age_group",
+        "personality",
+        "role_type",
+        "speaking_style",
+        "summary",
+        "voice_id",
+        "profile_json",
+        "created_at",
+        "driver",
+        "voice_params",
+        "canonical_name",
+        "first_seen",
+        "last_seen",
+        "appearance_count",
+        "status",
+        "pinned"
+      ],
+      "title": "Character",
+      "type": "object"
+    },
+    "ContractInfo": {
+      "description": "GET /api/contract：客户端自检用（不含 schema 正文）。",
+      "properties": {
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "legacyClientsAllowed": {
+          "title": "Legacyclientsallowed",
+          "type": "boolean"
+        },
+        "schemaDigest": {
+          "title": "Schemadigest",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "schemaDigest",
+        "groups",
+        "legacyClientsAllowed"
+      ],
+      "title": "ContractInfo",
+      "type": "object"
+    },
+    "DriverSummary": {
+      "properties": {
+        "defaultNarratorVoice": {
+          "title": "Defaultnarratorvoice",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "voiceCount": {
+          "title": "Voicecount",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "voiceCount",
+        "defaultNarratorVoice"
+      ],
+      "title": "DriverSummary",
+      "type": "object"
+    },
+    "DriverVoicesResponse": {
+      "properties": {
+        "defaultNarratorVoice": {
+          "title": "Defaultnarratorvoice",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "voices": {
+          "items": {
+            "$ref": "#/$defs/VoiceInfo"
+          },
+          "title": "Voices",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "defaultNarratorVoice",
+        "voices"
+      ],
+      "title": "DriverVoicesResponse",
+      "type": "object"
+    },
+    "HealthResponse": {
+      "properties": {
+        "db": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Db"
+        },
+        "driver": {
+          "title": "Driver",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "driver"
+      ],
+      "title": "HealthResponse",
+      "type": "object"
+    },
+    "LlmTestBody": {
+      "properties": {
+        "apiKey": {
+          "default": "",
+          "title": "Apikey",
+          "type": "string"
+        },
+        "endpoint": {
+          "default": "",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "mode": {
+          "default": "",
+          "title": "Mode",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "title": "LlmTestBody",
+      "type": "object"
+    },
+    "LlmTestResponse": {
+      "properties": {
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "title": "LlmTestResponse",
+      "type": "object"
+    },
+    "OkResponse": {
+      "description": "通用成功信封（不返回实体的写操作）。",
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "title": "OkResponse",
+      "type": "object"
+    },
+    "Paragraph": {
+      "properties": {
+        "paraIndex": {
+          "title": "Paraindex",
+          "type": "integer"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/ParagraphSegment"
+          },
+          "title": "Segments",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "paraIndex",
+        "text",
+        "segments"
+      ],
+      "title": "Paragraph",
+      "type": "object"
+    },
+    "ParagraphSegment": {
+      "description": "段内相对坐标（码点）；kind 决定 speaker 是否可能为空。",
+      "properties": {
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "dialogue",
+            "narration"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Speaker"
+        },
+        "speakerId": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Speakerid"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind",
+        "speaker",
+        "speakerId"
+      ],
+      "title": "ParagraphSegment",
+      "type": "object"
+    },
+    "PlaybackAckBody": {
+      "description": "客户端 ACK。票据四标识齐全时严格匹配；缺省 = 过渡期旧客户端。\n\n``generation`` 是播放代次（不是页面版本），与 play 指令里的值一致才生效。",
+      "properties": {
+        "audioChunkId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audiochunkid"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generation"
+        },
+        "index": {
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        },
+        "playRequestId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Playrequestid"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sessionid"
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "title": "PlaybackAckBody",
+      "type": "object"
+    },
+    "PlaybackChunkChangedEvent": {
+      "properties": {
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "paraIndex": {
+          "title": "Paraindex",
+          "type": "integer"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "index",
+        "paraIndex",
+        "start",
+        "end"
+      ],
+      "title": "PlaybackChunkChangedEvent",
+      "type": "object"
+    },
+    "PlaybackErrorEvent": {
+      "properties": {
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "message"
+      ],
+      "title": "PlaybackErrorEvent",
+      "type": "object"
+    },
+    "PlaybackEventEnvelope": {
+      "description": "播放事件公共信封：会话 + 代次 + 单调版本（P3-06）。",
+      "properties": {
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version"
+      ],
+      "title": "PlaybackEventEnvelope",
+      "type": "object"
+    },
+    "PlaybackIndexEvent": {
+      "properties": {
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "index"
+      ],
+      "title": "PlaybackIndexEvent",
+      "type": "object"
+    },
+    "PlaybackLoadBody": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "chapterIndex": {
+          "minimum": 0,
+          "title": "Chapterindex",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bookId",
+        "chapterIndex"
+      ],
+      "title": "PlaybackLoadBody",
+      "type": "object"
+    },
+    "PlaybackPlanInvalidatedEvent": {
+      "description": "播放计划失效意图（声音/驱动变化后由 P3-08 消费重建计划）。",
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Keys",
+          "type": "array"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "keys"
+      ],
+      "title": "PlaybackPlanInvalidatedEvent",
+      "type": "object"
+    },
+    "PlaybackPlayBody": {
+      "properties": {
+        "bookId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bookid"
+        },
+        "chapterIndex": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapterindex"
+        }
+      },
+      "title": "PlaybackPlayBody",
+      "type": "object"
+    },
+    "PlaybackPlayEvent": {
+      "properties": {
+        "audioChunkId": {
+          "title": "Audiochunkid",
+          "type": "string"
+        },
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "playRequestId": {
+          "title": "Playrequestid",
+          "type": "string"
+        },
+        "rate": {
+          "title": "Rate",
+          "type": "number"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "index",
+        "url",
+        "rate",
+        "playRequestId",
+        "audioChunkId"
+      ],
+      "title": "PlaybackPlayEvent",
+      "type": "object"
+    },
+    "PlaybackProgressEvent": {
+      "properties": {
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "index",
+        "total"
+      ],
+      "title": "PlaybackProgressEvent",
+      "type": "object"
+    },
+    "PlaybackSeekBody": {
+      "properties": {
+        "index": {
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "title": "PlaybackSeekBody",
+      "type": "object"
+    },
+    "PlaybackSnapshot": {
+      "description": "GET /api/playback/state 与控制端点的统一返回（单会话状态机快照）。",
+      "properties": {
+        "activeClientId": {
+          "title": "Activeclientid",
+          "type": "string"
+        },
+        "bookId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Bookid"
+        },
+        "chapterIndex": {
+          "title": "Chapterindex",
+          "type": "integer"
+        },
+        "chapterTitle": {
+          "title": "Chaptertitle",
+          "type": "string"
+        },
+        "chunkIndex": {
+          "title": "Chunkindex",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "loaded": {
+          "title": "Loaded",
+          "type": "boolean"
+        },
+        "paused": {
+          "title": "Paused",
+          "type": "boolean"
+        },
+        "pendingPlayRequestId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pendingplayrequestid"
+        },
+        "playing": {
+          "title": "Playing",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "speed": {
+          "title": "Speed",
+          "type": "number"
+        },
+        "totalChunks": {
+          "title": "Totalchunks",
+          "type": "integer"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        },
+        "volume": {
+          "title": "Volume",
+          "type": "number"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Waiting"
+        }
+      },
+      "required": [
+        "loaded",
+        "sessionId",
+        "generation",
+        "version",
+        "activeClientId",
+        "pendingPlayRequestId",
+        "bookId",
+        "chapterIndex",
+        "chapterTitle",
+        "chunkIndex",
+        "totalChunks",
+        "playing",
+        "paused",
+        "waiting",
+        "speed",
+        "volume",
+        "error"
+      ],
+      "title": "PlaybackSnapshot",
+      "type": "object"
+    },
+    "PlaybackSpeedBody": {
+      "properties": {
+        "speed": {
+          "maximum": 3.0,
+          "minimum": 0.25,
+          "title": "Speed",
+          "type": "number"
+        }
+      },
+      "required": [
+        "speed"
+      ],
+      "title": "PlaybackSpeedBody",
+      "type": "object"
+    },
+    "PlaybackStateEvent": {
+      "properties": {
+        "generation": {
+          "title": "Generation",
+          "type": "integer"
+        },
+        "paused": {
+          "title": "Paused",
+          "type": "boolean"
+        },
+        "playing": {
+          "title": "Playing",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "generation",
+        "version",
+        "playing",
+        "paused"
+      ],
+      "title": "PlaybackStateEvent",
+      "type": "object"
+    },
+    "PlaybackVolumeBody": {
+      "properties": {
+        "volume": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Volume",
+          "type": "number"
+        }
+      },
+      "required": [
+        "volume"
+      ],
+      "title": "PlaybackVolumeBody",
+      "type": "object"
+    },
+    "PositionBody": {
+      "description": "PUT /api/books/{id}/position 请求体。",
+      "properties": {
+        "chapterIndex": {
+          "minimum": 0,
+          "title": "Chapterindex",
+          "type": "integer"
+        },
+        "chunkIndex": {
+          "minimum": 0,
+          "title": "Chunkindex",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chapterIndex",
+        "chunkIndex"
+      ],
+      "title": "PositionBody",
+      "type": "object"
+    },
+    "ReanalyzeBody": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        },
+        "segmentIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Segmentids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "bookId"
+      ],
+      "title": "ReanalyzeBody",
+      "type": "object"
+    },
+    "RejectedSetting": {
+      "description": "某个键没写成（校验失败走 400；这里只报写入期失败）。",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "code",
+        "message"
+      ],
+      "title": "RejectedSetting",
+      "type": "object"
+    },
+    "SettingsBody": {
+      "description": "PUT /api/settings 请求体（patch：只写出现的键；null/\"\" 表示清除）。",
+      "properties": {
+        "settings": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "settings"
+      ],
+      "title": "SettingsBody",
+      "type": "object"
+    },
+    "SettingsPatchResult": {
+      "description": "PUT /api/settings 的返回（fixture: settings_patch.v1.json）。",
+      "properties": {
+        "applied": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Applied",
+          "type": "array"
+        },
+        "rejected": {
+          "items": {
+            "$ref": "#/$defs/RejectedSetting"
+          },
+          "title": "Rejected",
+          "type": "array"
+        },
+        "settings": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "SettingsView",
+          "type": "object"
+        }
+      },
+      "required": [
+        "applied",
+        "rejected",
+        "settings"
+      ],
+      "title": "SettingsPatchResult",
+      "type": "object"
+    },
+    "SseEventPayloads": {
+      "description": "fill_rate：`/api/events` 上所有事件的载荷契约（字段名 = event 名）。",
+      "properties": {
+        "analysis_done": {
+          "$ref": "#/$defs/AnalysisDoneEvent"
+        },
+        "analysis_progress": {
+          "$ref": "#/$defs/AnalysisProgressEvent"
+        },
+        "analysis_status": {
+          "$ref": "#/$defs/AnalysisStatusEvent"
+        },
+        "buffering": {
+          "$ref": "#/$defs/PlaybackIndexEvent"
+        },
+        "chapter_finished": {
+          "default": null,
+          "title": "Chapter Finished",
+          "type": "null"
+        },
+        "chapters_changed": {
+          "$ref": "#/$defs/ChaptersChangedEvent"
+        },
+        "characters_updated": {
+          "$ref": "#/$defs/BookScopedEvent"
+        },
+        "chunk_changed": {
+          "$ref": "#/$defs/PlaybackChunkChangedEvent"
+        },
+        "pause": {
+          "default": null,
+          "title": "Pause",
+          "type": "null"
+        },
+        "play": {
+          "$ref": "#/$defs/PlaybackPlayEvent"
+        },
+        "playback_error": {
+          "$ref": "#/$defs/PlaybackErrorEvent"
+        },
+        "playback_finished": {
+          "default": null,
+          "title": "Playback Finished",
+          "type": "null"
+        },
+        "playback_plan_invalidated": {
+          "$ref": "#/$defs/PlaybackPlanInvalidatedEvent"
+        },
+        "progress_updated": {
+          "$ref": "#/$defs/PlaybackProgressEvent"
+        },
+        "ready": {
+          "$ref": "#/$defs/PlaybackIndexEvent"
+        },
+        "resume": {
+          "default": null,
+          "title": "Resume",
+          "type": "null"
+        },
+        "settings_changed": {
+          "default": null,
+          "title": "Settings Changed",
+          "type": "null"
+        },
+        "state_changed": {
+          "$ref": "#/$defs/PlaybackStateEvent"
+        },
+        "stop": {
+          "default": null,
+          "title": "Stop",
+          "type": "null"
+        }
+      },
+      "required": [
+        "play",
+        "buffering",
+        "ready",
+        "chunk_changed",
+        "progress_updated",
+        "state_changed",
+        "playback_error",
+        "analysis_progress",
+        "analysis_status",
+        "analysis_done",
+        "characters_updated",
+        "chapters_changed",
+        "playback_plan_invalidated"
+      ],
+      "title": "SseEventPayloads",
+      "type": "object"
+    },
+    "StartAnalysisBody": {
+      "properties": {
+        "bookId": {
+          "title": "Bookid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bookId"
+      ],
+      "title": "StartAnalysisBody",
+      "type": "object"
+    },
+    "TakeoverBody": {
+      "description": "显式接管播放控制权（多标签页里只有活动客户端能推进正文）。",
+      "properties": {
+        "clientId": {
+          "title": "Clientid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientId"
+      ],
+      "title": "TakeoverBody",
+      "type": "object"
+    },
+    "ViewChunk": {
+      "description": "TTS 切句（段内相对坐标）+ 该句音色归属。",
+      "properties": {
+        "driver": {
+          "title": "Driver",
+          "type": "string"
+        },
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "paraIndex": {
+          "title": "Paraindex",
+          "type": "integer"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "voiceId": {
+          "title": "Voiceid",
+          "type": "string"
+        },
+        "voiceParams": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Voiceparams"
+        }
+      },
+      "required": [
+        "index",
+        "paraIndex",
+        "start",
+        "end",
+        "text",
+        "driver",
+        "voiceId",
+        "voiceParams"
+      ],
+      "title": "ViewChunk",
+      "type": "object"
+    },
+    "VoiceBody": {
+      "description": "PUT /api/books/{id}/characters/{cid}/voice 请求体。",
+      "properties": {
+        "driver": {
+          "title": "Driver",
+          "type": "string"
+        },
+        "voiceId": {
+          "title": "Voiceid",
+          "type": "string"
+        },
+        "voiceParams": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voiceparams"
+        }
+      },
+      "required": [
+        "driver",
+        "voiceId"
+      ],
+      "title": "VoiceBody",
+      "type": "object"
+    },
+    "VoiceDriversResponse": {
+      "properties": {
+        "current": {
+          "title": "Current",
+          "type": "string"
+        },
+        "drivers": {
+          "items": {
+            "$ref": "#/$defs/DriverSummary"
+          },
+          "title": "Drivers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "current",
+        "drivers"
+      ],
+      "title": "VoiceDriversResponse",
+      "type": "object"
+    },
+    "VoiceInfo": {
+      "additionalProperties": true,
+      "description": "驱动音色条目：已知字段具名，其余字段原样透传（extra=allow）。",
+      "properties": {
+        "age_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age Group"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "gender": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gender"
+        },
+        "locale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Locale"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "VoiceInfo",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "analysis_AnalysisDoneEvent": {
+      "$ref": "#/$defs/AnalysisDoneEvent"
+    },
+    "analysis_AnalysisProgressEvent": {
+      "$ref": "#/$defs/AnalysisProgressEvent"
+    },
+    "analysis_AnalysisStartResponse": {
+      "$ref": "#/$defs/AnalysisStartResponse"
+    },
+    "analysis_AnalysisStatus": {
+      "$ref": "#/$defs/AnalysisStatus"
+    },
+    "analysis_AnalysisStatusEvent": {
+      "$ref": "#/$defs/AnalysisStatusEvent"
+    },
+    "analysis_ReanalyzeBody": {
+      "$ref": "#/$defs/ReanalyzeBody"
+    },
+    "analysis_StartAnalysisBody": {
+      "$ref": "#/$defs/StartAnalysisBody"
+    },
+    "catalog_AssignSpeakerBody": {
+      "$ref": "#/$defs/AssignSpeakerBody"
+    },
+    "catalog_Book": {
+      "$ref": "#/$defs/Book"
+    },
+    "catalog_ChapterListItem": {
+      "$ref": "#/$defs/ChapterListItem"
+    },
+    "catalog_ChapterListResponse": {
+      "$ref": "#/$defs/ChapterListResponse"
+    },
+    "catalog_ChapterView": {
+      "$ref": "#/$defs/ChapterView"
+    },
+    "catalog_Character": {
+      "$ref": "#/$defs/Character"
+    },
+    "catalog_OkResponse": {
+      "$ref": "#/$defs/OkResponse"
+    },
+    "catalog_Paragraph": {
+      "$ref": "#/$defs/Paragraph"
+    },
+    "catalog_ParagraphSegment": {
+      "$ref": "#/$defs/ParagraphSegment"
+    },
+    "catalog_PositionBody": {
+      "$ref": "#/$defs/PositionBody"
+    },
+    "catalog_ViewChunk": {
+      "$ref": "#/$defs/ViewChunk"
+    },
+    "catalog_VoiceBody": {
+      "$ref": "#/$defs/VoiceBody"
+    },
+    "events_SseEventPayloads": {
+      "$ref": "#/$defs/SseEventPayloads"
+    },
+    "playback_AckResult": {
+      "$ref": "#/$defs/AckResult"
+    },
+    "playback_AudioPendingResponse": {
+      "$ref": "#/$defs/AudioPendingResponse"
+    },
+    "playback_AudioPreviewBody": {
+      "$ref": "#/$defs/AudioPreviewBody"
+    },
+    "playback_AudioPreviewResult": {
+      "$ref": "#/$defs/AudioPreviewResult"
+    },
+    "playback_PlaybackAckBody": {
+      "$ref": "#/$defs/PlaybackAckBody"
+    },
+    "playback_PlaybackChunkChangedEvent": {
+      "$ref": "#/$defs/PlaybackChunkChangedEvent"
+    },
+    "playback_PlaybackErrorEvent": {
+      "$ref": "#/$defs/PlaybackErrorEvent"
+    },
+    "playback_PlaybackEventEnvelope": {
+      "$ref": "#/$defs/PlaybackEventEnvelope"
+    },
+    "playback_PlaybackIndexEvent": {
+      "$ref": "#/$defs/PlaybackIndexEvent"
+    },
+    "playback_PlaybackLoadBody": {
+      "$ref": "#/$defs/PlaybackLoadBody"
+    },
+    "playback_PlaybackPlanInvalidatedEvent": {
+      "$ref": "#/$defs/PlaybackPlanInvalidatedEvent"
+    },
+    "playback_PlaybackPlayBody": {
+      "$ref": "#/$defs/PlaybackPlayBody"
+    },
+    "playback_PlaybackPlayEvent": {
+      "$ref": "#/$defs/PlaybackPlayEvent"
+    },
+    "playback_PlaybackProgressEvent": {
+      "$ref": "#/$defs/PlaybackProgressEvent"
+    },
+    "playback_PlaybackSeekBody": {
+      "$ref": "#/$defs/PlaybackSeekBody"
+    },
+    "playback_PlaybackSnapshot": {
+      "$ref": "#/$defs/PlaybackSnapshot"
+    },
+    "playback_PlaybackSpeedBody": {
+      "$ref": "#/$defs/PlaybackSpeedBody"
+    },
+    "playback_PlaybackStateEvent": {
+      "$ref": "#/$defs/PlaybackStateEvent"
+    },
+    "playback_PlaybackVolumeBody": {
+      "$ref": "#/$defs/PlaybackVolumeBody"
+    },
+    "playback_TakeoverBody": {
+      "$ref": "#/$defs/TakeoverBody"
+    },
+    "settings_CacheClearResponse": {
+      "$ref": "#/$defs/CacheClearResponse"
+    },
+    "settings_CacheInfo": {
+      "$ref": "#/$defs/CacheInfo"
+    },
+    "settings_ContractInfo": {
+      "$ref": "#/$defs/ContractInfo"
+    },
+    "settings_DriverSummary": {
+      "$ref": "#/$defs/DriverSummary"
+    },
+    "settings_DriverVoicesResponse": {
+      "$ref": "#/$defs/DriverVoicesResponse"
+    },
+    "settings_HealthResponse": {
+      "$ref": "#/$defs/HealthResponse"
+    },
+    "settings_LlmTestBody": {
+      "$ref": "#/$defs/LlmTestBody"
+    },
+    "settings_LlmTestResponse": {
+      "$ref": "#/$defs/LlmTestResponse"
+    },
+    "settings_RejectedSetting": {
+      "$ref": "#/$defs/RejectedSetting"
+    },
+    "settings_SettingsBody": {
+      "$ref": "#/$defs/SettingsBody"
+    },
+    "settings_SettingsPatchResult": {
+      "$ref": "#/$defs/SettingsPatchResult"
+    },
+    "settings_SettingsView": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "title": "SettingsView",
+      "type": "object"
+    },
+    "settings_VoiceDriversResponse": {
+      "$ref": "#/$defs/VoiceDriversResponse"
+    },
+    "settings_VoiceInfo": {
+      "$ref": "#/$defs/VoiceInfo"
+    }
+  },
+  "required": [
+    "catalog_Book",
+    "catalog_ChapterListItem",
+    "catalog_ChapterListResponse",
+    "catalog_ParagraphSegment",
+    "catalog_Paragraph",
+    "catalog_ViewChunk",
+    "catalog_ChapterView",
+    "catalog_Character",
+    "catalog_PositionBody",
+    "catalog_VoiceBody",
+    "catalog_AssignSpeakerBody",
+    "catalog_OkResponse",
+    "analysis_AnalysisStatus",
+    "analysis_AnalysisStatusEvent",
+    "analysis_AnalysisStartResponse",
+    "analysis_AnalysisProgressEvent",
+    "analysis_AnalysisDoneEvent",
+    "analysis_StartAnalysisBody",
+    "analysis_ReanalyzeBody",
+    "playback_PlaybackSnapshot",
+    "playback_PlaybackEventEnvelope",
+    "playback_AckResult",
+    "playback_AudioPreviewBody",
+    "playback_AudioPreviewResult",
+    "playback_PlaybackPlayEvent",
+    "playback_PlaybackIndexEvent",
+    "playback_PlaybackChunkChangedEvent",
+    "playback_PlaybackProgressEvent",
+    "playback_PlaybackStateEvent",
+    "playback_PlaybackErrorEvent",
+    "playback_PlaybackPlanInvalidatedEvent",
+    "playback_AudioPendingResponse",
+    "playback_TakeoverBody",
+    "playback_PlaybackLoadBody",
+    "playback_PlaybackPlayBody",
+    "playback_PlaybackSeekBody",
+    "playback_PlaybackSpeedBody",
+    "playback_PlaybackVolumeBody",
+    "playback_PlaybackAckBody",
+    "settings_SettingsView",
+    "settings_SettingsBody",
+    "settings_RejectedSetting",
+    "settings_SettingsPatchResult",
+    "settings_LlmTestBody",
+    "settings_LlmTestResponse",
+    "settings_DriverSummary",
+    "settings_VoiceDriversResponse",
+    "settings_VoiceInfo",
+    "settings_DriverVoicesResponse",
+    "settings_CacheInfo",
+    "settings_CacheClearResponse",
+    "settings_HealthResponse",
+    "settings_ContractInfo",
+    "events_SseEventPayloads"
+  ],
+  "title": "ContractDocument",
+  "type": "object"
+}

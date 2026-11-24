@@ -3,6 +3,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Callable
 
+from tts_engine.audio_result import (
+    AudioResult,
+    read_duration_ms,
+    resolve_actual_path,
+)
+
 
 class TTSDriver(ABC):
     """Abstract interface for a TTS backend engine.
@@ -63,6 +69,45 @@ class TTSDriver(ABC):
         Returns:
             True if the file was written successfully.
         """
+
+    def synthesize_result(
+        self,
+        text: str,
+        voice: str,
+        output_path: str,
+        voice_params: dict | None = None,
+        retries: int = 3,
+    ) -> AudioResult:
+        """合成并返回统一结果（P3-07）：真实路径 / 格式 / 时长 / 错误。
+
+        默认实现调用 :meth:`synthesize` 后按实际落盘文件补全元信息；引擎能直接给出
+        时长或格式时可在子类覆盖。失败一律返回 ``path=None`` + ``error``，不抛异常。
+        """
+        try:
+            ok = self.synthesize(text, voice, output_path, voice_params, retries)
+        except Exception as exc:  # noqa: BLE001 - 驱动异常转成失败结果
+            return AudioResult(
+                None,
+                driver_id=self.id,
+                voice_id=voice,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        if not ok:
+            return AudioResult(
+                None, driver_id=self.id, voice_id=voice, error="synthesis_failed"
+            )
+        path, fmt = resolve_actual_path(output_path, self.output_format)
+        if path is None:
+            return AudioResult(
+                None, driver_id=self.id, voice_id=voice, error="empty_output"
+            )
+        return AudioResult(
+            path=path,
+            format=fmt,
+            duration_ms=read_duration_ms(path),
+            driver_id=self.id,
+            voice_id=voice,
+        )
 
     def is_available(self) -> bool:
         """Whether the engine is usable right now (e.g. API key configured).

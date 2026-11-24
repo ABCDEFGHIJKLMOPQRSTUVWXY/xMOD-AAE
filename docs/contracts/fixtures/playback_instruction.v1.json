@@ -1,14 +1,11 @@
 {
   "event": "play",
-  "sessionId": "sess-1",
+  "sessionId": "sess-7c1f4a2b",
   "generation": 3,
+  "version": 12,
   "playRequestId": "req-0007",
-  "audioChunkId": "audio-md5-abc123",
+  "audioChunkId": "3f9c1d2e4b5a6978",
   "index": 7,
-  "paraIndex": 2,
-  "start": 14,
-  "end": 27,
-  "url": "/api/audio/audio-md5-abc123",
-  "rate": 1,
-  "total": 34
+  "url": "/api/audio/books/book-1/chapters/2/chunks/7",
+  "rate": 1
 }

@@ -1,0 +1,14 @@
+{
+  "state": "done",
+  "phase": "partial",
+  "jobId": "job-8f21",
+  "kind": "full",
+  "bookId": "fixture-book",
+  "segmentIds": [],
+  "current": 40,
+  "total": 48,
+  "message": "达到预算上限：已覆盖 40/48 块",
+  "error": null,
+  "resultCount": 12,
+  "cancelSeq": 0
+}

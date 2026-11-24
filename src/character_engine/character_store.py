@@ -255,6 +255,39 @@ class CharacterStore(TransactionalStorage):
             return []
 
     @atomic
+    @atomic
+    def rename_character(self, book_id: str, character_id: int, new_name: str) -> bool:
+        """改名并迁移 voice_map（音色绑定跟随角色，不随显示名丢失）。
+
+        P3-04：改名只动名字与 voice_map 的 speaker_name，``voice_id/driver/
+        voice_params`` 原样保留；分段归属走 speaker_id（角色 id），不受影响。
+        """
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT id, name, canonical_name FROM characters WHERE id = ? AND book_id = ?",
+            (character_id, book_id),
+        ).fetchone()
+        if row is None:
+            return False
+        old_names = {value for value in (row["name"], row["canonical_name"]) if value}
+        try:
+            conn.execute(
+                "UPDATE characters SET name = ?, canonical_name = ? "
+                "WHERE id = ? AND book_id = ?",
+                (new_name, new_name, character_id, book_id),
+            )
+            for old_name in old_names:
+                conn.execute(
+                    "UPDATE voice_map SET speaker_name = ? "
+                    "WHERE book_id = ? AND speaker_name = ?",
+                    (new_name, book_id, old_name),
+                )
+            self._commit(conn)
+            return True
+        except Exception as exc:  # noqa: BLE001 - 统一转仓储写错误
+            self._rollback(conn)
+            raise RepositoryWriteError("rename_character", exc) from exc
+
     def update_character_voice(
         self,
         book_id: str,

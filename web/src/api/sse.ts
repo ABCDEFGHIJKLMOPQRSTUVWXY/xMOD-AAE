@@ -1,58 +1,44 @@
 // SSE 事件流：连接 / 自动重连 / 就绪后拉取播放快照对齐。
 //
-// 单用户本地服务：EventSource 对同一 URL 自动重连（URL 带 token 查询参数）。
+// 事件名与 data 类型来自契约产物 EventPayloadMap（见 contract.gen.ts）：新增
+// 事件必须先进后端 src/server/contracts/events.py。EventSource 不能带自定义
+// 请求头，所以契约版本走查询参数 contract=。
 // 断线重连后客户端应调用 GET /playback/state 快照对齐（见 player store）。
 import { apiGet, getToken } from './client'
-import type { PlaybackSnapshot } from './types'
+import type { EventName, EventPayloadMap, PlaybackSnapshot } from './types'
+import { CONTRACT_VERSION } from './types'
 
-export type EventName =
-  | 'play'
-  | 'buffering'
-  | 'ready'
-  | 'pause'
-  | 'resume'
-  | 'stop'
-  | 'chunk_changed'
-  | 'progress_updated'
-  | 'state_changed'
-  | 'playback_finished'
-  | 'playback_error'
-  | 'analysis_progress'
-  | 'analysis_status'
-  | 'analysis_done'
-  | 'characters_updated'
-  | 'chapters_changed'
-  | 'settings_changed'
-
-export type EventHandler = (data: Record<string, unknown> | null) => void
-
-const EVENT_URL = '/api/events'
+export type EventHandler<K extends EventName> = (data: EventPayloadMap[K]) => void
+export type EventHandlers = { [K in EventName]?: EventHandler<K> }
 
 export interface EventSourceHandle {
   source: EventSource
   close: () => void
 }
 
+const EVENT_URL = '/api/events'
+
 export function openEventStream(
-  handlers: Partial<Record<EventName, EventHandler>>,
+  handlers: EventHandlers,
   onOpen?: () => void,
 ): EventSourceHandle {
   const url = new URL(EVENT_URL, window.location.origin)
   url.searchParams.set('token', getToken())
+  url.searchParams.set('contract', String(CONTRACT_VERSION))
 
   const es = new EventSource(url.toString())
   for (const [event, handler] of Object.entries(handlers)) {
     if (!handler) continue
     es.addEventListener(event, (evt: MessageEvent) => {
-      let data: Record<string, unknown> | null = null
+      let data: unknown = null
       try {
         const parsed = JSON.parse(evt.data)
-        data =
-          parsed && typeof parsed === 'object' ? parsed : ({ value: parsed } as never)
+        data = parsed && typeof parsed === 'object' ? parsed : null
       } catch {
         data = null
       }
-      handler(data)
+      // 事件名 → 载荷类型已在 EventHandlers 上按 K 绑定；此处只是运行期分发。
+      ;(handler as (value: unknown) => void)(data)
     })
   }
   es.onopen = () => onOpen?.()

@@ -71,10 +71,9 @@ def env(tmp_path, monkeypatch):
     ctx = seed_analyzed_store(os.path.join(str(tmp_path), "store.db"), str(tmp_path))
 
     import services.analysis_service as svc_mod
-    import src.server.endpoints.books as books_mod
 
     monkeypatch.setattr(svc_mod, "AnalysisService", _FakeAnalysisService)
-    monkeypatch.setattr(books_mod, "get_books_dir", lambda: str(tmp_path / "books"))
+    # 导入目录随 XMOD_AAE_DATA_DIR 落在 tmp（conftest 的隔离 fixture），无需再 patch
 
     reset_deps()
     reset_manager()
@@ -144,11 +143,21 @@ def test_settings_mask_and_secret_routing(env):
     )
     assert r.status_code == 200
     body = r.json()
-    assert body["mimo_api_key"] == "" and body["llm_api_key"] == ""
-    assert body["has_mimo_api_key"] is True
-    assert body["has_llm_api_key"] is True
-    assert body["default_speed"] == "1.5"
-    assert body["llm_endpoint"] == "https://api.example.com/v1/chat/completions"
+    # P3-05：PUT 返回 patch 结果（applied/rejected/settings），不再是裸设置视图
+    assert body["rejected"] == []
+    assert set(body["applied"]) == {
+        "llm_mode",
+        "llm_endpoint",
+        "mimo_api_key",
+        "llm_api_key",
+        "default_speed",
+    }
+    masked = body["settings"]
+    assert masked["mimo_api_key"] == "" and masked["llm_api_key"] == ""
+    assert masked["has_mimo_api_key"] is True
+    assert masked["has_llm_api_key"] is True
+    assert masked["default_speed"] == "1.5"
+    assert masked["llm_endpoint"] == "https://api.example.com/v1/chat/completions"
 
     # 密钥不落 settings 表
     with sqlite3.connect(ctx["db_path"]) as conn:

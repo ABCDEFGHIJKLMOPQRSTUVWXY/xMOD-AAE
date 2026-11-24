@@ -1,0 +1,6 @@
+{
+  "code": "conflict",
+  "message": "分析结果基于已过期修订，请重新分析",
+  "retryable": false,
+  "entityId": "legacy:fixture-book:a25275e126961aa4"
+}

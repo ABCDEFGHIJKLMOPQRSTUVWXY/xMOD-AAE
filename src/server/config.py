@@ -18,8 +18,16 @@ def get_repo_root() -> Path:
 
 
 def get_web_dist_dir() -> Path:
-    """前端构建产物目录（web/dist）；未构建时可为空。"""
-    return get_repo_root() / "web" / "dist"
+    """前端构建产物目录；未构建时可为空。
+
+    P3-02 起由 :mod:``xmod_aae.paths`` 统一解析（环境变量 XMOD_AAE_WEB_DIST →
+    包内 xmod_aae/web_dist → 源码树 web/dist），避免「cwd 变了就找不到静态资源」。
+    """
+    try:
+        from xmod_aae.paths import web_dist_dir
+    except ImportError:  # 只有 src/ 在路径上且未安装包时的兜底
+        return get_repo_root() / "web" / "dist"
+    return web_dist_dir()
 
 
 @dataclass

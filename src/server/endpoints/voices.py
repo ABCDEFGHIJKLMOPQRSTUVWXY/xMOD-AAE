@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import require_token
+from ..contracts import DriverVoicesResponse, VoiceDriversResponse
 from ..deps import get_deps
 
 router = APIRouter(prefix="/api/voices", tags=["voices"])
@@ -17,7 +18,7 @@ def _deps():
     return deps
 
 
-@router.get("", dependencies=[Depends(require_token)])
+@router.get("", dependencies=[Depends(require_token)], response_model=VoiceDriversResponse)
 async def voice_drivers():
     deps = _deps()
     drivers = []
@@ -36,7 +37,11 @@ async def voice_drivers():
     }
 
 
-@router.get("/{driver_id}", dependencies=[Depends(require_token)])
+@router.get(
+    "/{driver_id}",
+    dependencies=[Depends(require_token)],
+    response_model=DriverVoicesResponse,
+)
 async def driver_voices(driver_id: str):
     deps = _deps()
     driver = deps.driver_manager.get_driver(driver_id)

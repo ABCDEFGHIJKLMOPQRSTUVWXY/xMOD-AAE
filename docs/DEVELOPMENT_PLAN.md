@@ -242,67 +242,79 @@ M2 验收：**通过（2026-11-22）**。新修订与人工映射（P2-02）、�
 
 ### P3-02 建立标准 Python 包、CLI 和 Web 依赖边界
 
-- 状态：待开始；主责：后端；规模：M；依赖：P0-03、P1-01。
+- 状态：完成（2026-11-22，交付 `pyproject.toml`、`src/xmod_aae/`、`docs/reports/refactor/P3_02_PACKAGE.md`）；主责：后端；规模：M；依赖：P0-03、P1-01。
 - 范围：计划中的 `pyproject.toml`、`src/xmod_aae/`、现有入口/bootstrap、静态资源查找。
 - 实施：先建立包骨架、依赖组和组合根；按模块逐步搬迁，不同时大改行为；确定生产页面打包位置；提供数据目录参数、统一 `python -m xmod_aae` 和测试注入。核心测试建立独立收集范围，不先导入 Qt 再选择测试；旧入口只做过渡适配。
 - 交付：可安装包/CLI、core/web/dev/临时 desktop 依赖边界和任意工作目录启动检查。
 - 完成条件：不装 PyQt6/pygame 可以导入核心、创建应用和访问健康接口；不依赖手工 PYTHONPATH；完整无 Qt 业务验收留到 P5。
+- 落地事实：`python -m xmod_aae --check`（安装后 `xmod-aae`）是唯一入口，旧 `python -m src.server.run` 只转发参数；静态资源按「环境变量 → 包内 web_dist → 源码树 web/dist」解析；`tests/test_package_boundary.py` 7 条（Qt/pygame 导入阻断下建应用并访问 /api/health、包入口惰性、任意 cwd 启动、site 形态复制布局、pyproject 元数据与包清单、旧入口转发）。
 
 ### P3-03 统一书籍、章节视图和阅读位置服务
 
-- 状态：待开始；主责：后端；规模：M；依赖：P2-03、P3-01、P3-02。
+- 状态：完成（2026-11-22，交付 `src/services/book_service.py`、`src/services/reading_adapter.py`、`tests/server/test_book_service.py`、`docs/reports/refactor/P3_03_READING.md`）；主责：后端；规模：M；依赖：P2-03、P3-01、P3-02。
 - 范围：`ui/main_window.py` 重复阅读逻辑、`server/reader_service.py`、书籍/章节端点。
 - 实施：抽取 BookService/ReaderService；按修订构建统一 DTO、富化说话人、解析旁白；统一进度保存、缺原文件状态和删除互斥；路由不再直接组织存储逻辑。
 - 交付：阅读应用服务、旧端薄适配、契约/golden 测试。
 - 完成条件：桌面过渡调用与 Web 产生一致视图；修订不匹配可见；读取不重解析全书；删除遇到分析/播放任务时按约定停止或拒绝。
+- 落地事实：`BookService` 收口列表/详情/导入/进度/删除，`books.py`/`chapters.py` 只做错误映射；`ReaderService` 增加 `build_chapter_list` 并在视图/列表中带 `revisionId`/`revisionKind`；`Book` DTO 增加 `revisionId`/`revisionKind`/`sourceMissing`；删除互斥：分析在跑 → 409，播放该书 → 先 `session.unload()` 清空装载状态再删；桌面适配 `open_book_for_ui()` 与 Web 共用同一 ReaderService（`test_desktop_adapter_matches_web_view`）。
 
 ### P3-04 统一角色、人工纠错和音色分配服务
 
-- 状态：待开始；主责：后端；规模：M；依赖：P1-04、P3-03。
+- 状态：完成（2026-11-22，交付 `src/services/character_voice_service.py`、`CharacterStore.rename_character`、`tests/server/test_character_voice_service.py`、`docs/reports/refactor/P3_04_CHARACTER_VOICE.md`）；主责：后端；规模：M；依赖：P1-04、P3-03。
 - 范围：Qt/Web 分析完成回调、voice_mapper、角色端点、人工指定入口。
 - 实施：自动分配只填空，人工重分配作为独立操作；保存音色/参数来源；角色改名保留声音；修正输出受影响章节与修订号；移除双端回填差异。
 - 交付：CharacterVoiceService、人工覆盖/API 集成及音色保护测试。
 - 完成条件：重分析与改名不改人工音色；指定已有/新角色和清除覆盖语义一致；无效驱动/音色/跨书角色不部分写入。
+- 落地事实：`CharacterVoiceService` 收口列表/改音色/改名/自动分配/人工归属；自动分配**只填空**（跳过已配音角色）；改名走 `CharacterStore.rename_character`（原子迁移 voice_map，voice_id/driver/voice_params 不变）；改音色与自动分配发布 `characters_updated`（+ 计划失效意图），人工归属沿用 ManualOverrideService 的事务与人工修订号；校验先行（书/角色归属/驱动/音色非空/参数类型），任一不合法零写入。音色名允许超出内置列表（edge-tts 可用音色多于仓库内置中文子集），仅校验非空与长度上限。
 
 ### P3-05 统一设置校验、密钥语义与运行时副作用
 
-- 状态：待开始；主责：后端；规模：M；依赖：P1-05、P3-01、P3-02。
+- 状态：完成（2026-11-22，交付 `src/services/settings_service.py`、`docs/reports/refactor/P3_05_SETTINGS.md`）；主责：后端；规模：M；依赖：P1-05、P3-01、P3-02。
 - 范围：配置默认值、settings 端点、secret_store、驱动和缓存初始化。
 - 实施：类型/范围校验后原子更新非密钥设置；密钥 retain/set/clear 明确分开，失败可见；缓存上限即时应用；LLM 配置只影响新任务；驱动变化发布计划失效意图。
 - 交付：SettingsService、配置模型、密钥状态响应和副作用测试。
 - 完成条件：普通保存不误清密钥；GET 不返回明文；无效配置不部分保存；系统凭据和 SQLite 不能组成同一事务时，失败明确报告并恢复可恢复项，不伪称跨系统原子成功。
+- 落地事实：`SettingsService`（白名单 + patch + 密钥三态 + 副作用）成为唯一写入口；`PUT /api/settings` 返回 `SettingsPatchResult{applied,rejected,settings}`；新增 SSE 事件 `playback_plan_invalidated`（P3-08 消费）；`tests/test_settings_service.py` 13 条覆盖六项完成条件。
 
 ### P3-06 实现唯一播放协调器与防陈旧协议
 
-- 状态：待开始；主责：后端；规模：L；依赖：P3-03、P3-04、P3-05。
+- 状态：完成（2026-11-22，交付 `server/playback.py` 协议层、`tests/server/test_playback_protocol.py`、`docs/reports/refactor/P3_06_PLAYBACK_PROTOCOL.md`）；主责：后端；规模：L；依赖：P3-03、P3-04、P3-05（服务侧沿用既有 ReaderService/PlaybackSession，未等待 03/04 的搬迁）。
 - 范围：`server/playback.py`、playback 端点、Qt 播放状态机中的通用行为。
 - 实施：后端决定队列、缓冲、开始/暂停/结束；使用 session/generation/play_request/audio_chunk 标识；ACK 幂等且验证状态；引入单活动标签页和显式接管；快照/事件带单调版本；将旧 Qt 测试的通用行为迁成核心/协议回归。
 - 交付：无 UI 依赖的 PlaybackService、协议状态表、控制权和竞态测试。
 - 完成条件：A 书第 0 句切到 B 书第 0 句后旧 ACK 无效；重复结束不跳两句；暂停/停止/seek 状态明确；非活动标签页无权推进正文。
+- 落地事实：`play` 指令带 `sessionId/generation/playRequestId/audioChunkId`（音频标识 = P3-07 规范缓存键）；带数据的播放事件带 `sessionId/generation/version`（严格递增）；快照带 `activeClientId/pendingPlayRequestId`；ACK 票据不匹配 → `applied=false` 不推进，同票据重复结束幂等；`X-Client-Id` + `POST /api/playback/takeover` 实现单活动标签页；不带票据的旧 ACK 在过渡窗口内仍受理（P5-06 关闭）。
+- 复核修正：`started` ACK 还校验 index 落在当前章节内（越界 → `invalid_index`），带票时 index 必须与待确认指令一致（不一致 → `stale_instruction`），非法 ACK 不写进度。
 
 ### P3-07 收敛 TTS 结果、缓存和有界预载
 
-- 状态：待开始；主责：后端；规模：L；依赖：P3-01、P3-02、P0-02。
+- 状态：完成（2026-11-22，交付 `src/tts_engine/audio_result.py`、重写 `cache_manager.py`、`docs/reports/refactor/P3_07_AUDIO_CACHE.md`）；主责：后端；规模：L；依赖：P3-01、P3-02、P0-02。
 - 范围：drivers/base、Edge/MiMo、cache_manager、preloader、audio_converter。
 - 实施：返回实际路径/格式/时长/错误；版本化规范缓存键；同键合成去重、临时文件校验后发布；保护使用中的文件；预载捕获固定计划和取消标记；纯浏览器变速不重合成。
 - 交付：统一音频结果、旧缓存兼容查询、有界预载、WAV/MP3 与慢合成测试。
 - 完成条件：旧预载可完成缓存但不触发新播放；取消不死锁；容量变更生效；不误删正在播放文件；ffmpeg 缺失仍有可播放路径。
+- 落地事实：`AudioResult`（路径/格式/时长/驱动/键/命中标记/错误）统一驱动与缓存层；规范缓存键 `v2` **不含播放速率**（旧含速率键仍可命中）；同键 per-key 锁去重 + 临时文件校验后 `os.replace` 发布；`mark_in_use/release` 保护在播文件；预载窗口在进循环前固定，播放会话用 `_preload_token` 丢弃旧计划回调。`tests/test_audio_pipeline.py` 14 条覆盖五条完成条件。
+- 复核修正：per-key 合成锁按引用计数回收（长篇文本不再常驻锁表）；缓存目录被外部删除时统计/清理/淘汰按空目录处理。
 
 ### P3-08 联通配置/分析变化、播放失效和应用生命周期
 
-- 状态：待开始；主责：后端；规模：L；依赖：P1-07、P2-06、P3-06、P3-07。
+- 状态：完成（2026-11-22，交付 `server/lifecycle.py`、`deps.invalidate_playback_plan`、`AnalysisJobManager.shutdown`、`docs/reports/refactor/P3_08_LIFECYCLE.md`）；主责：后端；规模：L；依赖：P1-07、P2-06、P3-06、P3-07。
 - 范围：API 到服务的适配、deps、hub、应用启动/关闭、后台执行器。
 - 实施：统一 invalidate_playback_plan，覆盖角色/旁白音色、人工归属、驱动及有效结果变化；重建同章音频计划；任务通知带 job_id；数据目录单实例锁；退出时请求取消并有界等待、保留中断状态。
 - 交付：应用生命周期与集成测试；删除闲置服务实例、直接访问 session 私有锁/字段的业务路径。
 - 完成条件：同章改声音后重播使用新参数；配置/视图版本一致；旧任务事件不影响新任务；启动失败与退出中断可恢复；默认仍是本地鉴权服务。
+- 落地事实：`PlaybackSession.invalidate_plan()` + `deps.invalidate_playback_plan()` 成为唯一失效入口，设置（驱动/旁白）与角色（音色/自动配音/人工归属）变更都会重建同章计划并开新代次；`InstanceLock`（msvcrt/fcntl 建议锁）在 lifespan 里守卫默认数据目录，重复启动给出明确失败原因；lifespan 退出依次请求取消 → 有界等待（5s）→ 线程未退则标 `interrupted` → 停播/关连接；前端按 `jobId` 丢弃旧任务的终态事件；`build_config()` 保证默认 127.0.0.1 + 随机 token。
+- 复核修正：播放会话的配置、进度存储与卸载只走公共入口（`configure()`/`bind_store()`/`is_loaded()`/`unload()`）；删书与分析完成清空会话不再直改 `_lock`/`book_id`/`chunks`。
 
 ### P3-09 完成跨章连续播放、恢复位置和独立试听
 
-- 状态：待开始；主责：后端；规模：M；依赖：P3-08。
+- 状态：完成（2026-11-22，交付跨章续播/恢复位置/试听 API、`tests/server/test_playback_continuity.py`、`docs/reports/refactor/P3_09_CONTINUITY.md`）；主责：后端；规模：M；依赖：P3-08。
 - 范围：PlaybackService、BookService、音频服务及试听 API。
 - 实施：区分章末/书末；只有有效结束事件才能推进；恢复已确认起播位置；音色试听复用驱动/缓存但不进入正文队列、不改阅读进度。
 - 交付：跨章/书末/试听流程和测试。
 - 完成条件：最后一句只触发一次下一章；书末正常结束；试听与正文的占用/暂停策略明确；试听错误不误报正文播放失败。
+- 落地事实：`PlaybackSession` 增加 `total_chapters`/`start_index`/`advance_chapter` 加载器与 `chapter_finished` 事件；末句结束自动续章（读不到下一章回落书末）；同章恢复 `books.position` 的 chunk 位置并钳制；`POST /api/audio/preview` + `GET /api/audio/cache/{chunkId}` 走 P3-07 的规范缓存键，不装载正文/不改进度/失败不污染正文错误；重复结束 ACK 由 P3-06 票据挡住。
+- 复核修正：`chapter_finished` 只在下一章成功装载后发（读不到/空章只发 `playback_finished`），`chapters_changed` 的 `chapterIndex` 已进契约（可选，续章时给出目标章）。
 
 M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事件联通；核心协议与生命周期测试通过。此时保留旧 Qt 源码不影响里程碑，但不能称为已退役。
 

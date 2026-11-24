@@ -1,7 +1,15 @@
 // 角色分析 store：start/reanalyze/cancel/status + 运行中轮询。
+//
+// 状态双层：state 是旧 5 态（兼容），phase 是完整生命周期（queued/running/
+// cancelling/completed/partial/failed/cancelled/interrupted）。类型来自契约
+// 产物 AnalysisStatus / AnalysisStatusEvent。
 import { defineStore } from 'pinia'
 import { apiGet, apiPost } from '../api/client'
-import type { AnalysisStatus } from '../api/types'
+import type {
+  AnalysisStartResponse,
+  AnalysisStatus,
+  AnalysisStatusEvent,
+} from '../api/types'
 
 interface AnalysisState {
   status: AnalysisStatus
@@ -20,26 +28,47 @@ export const useAnalysisStore = defineStore('analysis', {
       return this.status
     },
 
-    async start(bookId: string): Promise<void> {
-      await apiPost('/analysis/start', { bookId })
+    async start(bookId: string): Promise<AnalysisStartResponse> {
+      const started = await apiPost<AnalysisStartResponse>('/analysis/start', {
+        bookId,
+      })
       await this.refresh()
       this.beginPolling()
+      return started
     },
 
-    async reanalyze(bookId: string, segmentIds: string[]): Promise<void> {
-      await apiPost('/analysis/reanalyze', { bookId, segmentIds })
+    async reanalyze(
+      bookId: string,
+      segmentIds: string[],
+    ): Promise<AnalysisStartResponse> {
+      const started = await apiPost<AnalysisStartResponse>('/analysis/reanalyze', {
+        bookId,
+        segmentIds,
+      })
       await this.refresh()
       this.beginPolling()
+      return started
     },
 
-    async cancel(): Promise<void> {
+    async cancel(): Promise<AnalysisStatus> {
       this.status = await apiPost<AnalysisStatus>('/analysis/cancel')
+      return this.status
     },
 
-    /** SSE 通知（analysis_status）到达时调用：停止/续轮询。 */
-    onStatusEvent(data: { state?: string } | null): void {
-      if (!data?.state) return
-      this.status.state = data.state as AnalysisStatus['state']
+    /** SSE 通知（analysis_status）到达时调用：合并字段并停止/续轮询。 */
+    onStatusEvent(data: AnalysisStatusEvent | null): void {
+      if (!data || !data.state) return
+      // 旧任务的终态事件不得影响新任务（P3-08：任务事件带 jobId）
+      const terminal = ['completed', 'partial', 'failed', 'cancelled', 'interrupted']
+      if (
+        terminal.includes(String(data.phase ?? '')) &&
+        data.jobId &&
+        this.status.jobId &&
+        data.jobId !== this.status.jobId
+      ) {
+        return
+      }
+      this.status = { ...this.status, ...data }
       if (this.status.state !== 'running') {
         this.stopPolling()
       }

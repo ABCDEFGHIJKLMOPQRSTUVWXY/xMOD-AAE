@@ -2,9 +2,13 @@
 import { defineStore } from 'pinia'
 import { apiGet, apiPost, apiPut } from '../api/client'
 import type {
+  CacheClearResponse,
   CacheInfo,
   DriverSummary,
   DriverVoicesResponse,
+  LlmTestResponse,
+  SettingsView,
+  VoiceDriversResponse,
   VoiceInfo,
 } from '../api/types'
 
@@ -29,7 +33,7 @@ export const useSettingsStore = defineStore('settings', {
 
   actions: {
     async load(): Promise<void> {
-      const body = await apiGet<Record<string, string | boolean>>('/settings')
+      const body = await apiGet<SettingsView>('/settings')
       const values: Record<string, string> = {}
       for (const [k, v] of Object.entries(body)) {
         if (k.startsWith('has_')) continue
@@ -55,10 +59,7 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     async loadVoices(): Promise<void> {
-      const summary = await apiGet<{
-        current: string
-        drivers: DriverSummary[]
-      }>('/voices')
+      const summary = await apiGet<VoiceDriversResponse>('/voices')
       this.drivers = summary.drivers
       this.currentDriver = summary.current
       const resp = await apiGet<DriverVoicesResponse>(`/voices/${this.currentDriver}`)
@@ -74,7 +75,7 @@ export const useSettingsStore = defineStore('settings', {
       endpoint?: string
       model?: string
       apiKey?: string
-    }): Promise<{ ok: boolean; message: string }> {
+    }): Promise<LlmTestResponse> {
       return apiPost('/settings/llm/test', payload)
     },
 
@@ -82,7 +83,7 @@ export const useSettingsStore = defineStore('settings', {
       return apiGet<CacheInfo>('/cache/info')
     },
 
-    async clearCache(): Promise<{ cleared: number }> {
+    async clearCache(): Promise<CacheClearResponse> {
       return apiPost('/cache/clear')
     },
   },

@@ -1,0 +1,14 @@
+{
+  "state": "failed",
+  "phase": "failed",
+  "jobId": "job-8f21",
+  "kind": "full",
+  "bookId": "fixture-book",
+  "segmentIds": [],
+  "current": 9,
+  "total": 48,
+  "message": "LLM 上游失败",
+  "error": "provider_unavailable: 连接被拒绝",
+  "resultCount": 3,
+  "cancelSeq": 0
+}

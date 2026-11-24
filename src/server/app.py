@@ -21,6 +21,20 @@ from fastapi.staticfiles import StaticFiles
 
 from .auth import require_token
 from .config import ServerConfig, get_config, get_web_dist_dir
+from .contracts import (
+    CONTRACT_PATH,
+    CONTRACT_VERSION,
+    GROUPS,
+    LEGACY_CLIENTS_ALLOWED,
+    ErrorCode,
+    HealthResponse,
+    ContractInfo,
+    error_body,
+    install_error_handlers,
+    install_version_guard,
+    make_api_error,
+    schema_digest,
+)
 from .deps import get_deps
 from .hub import iterate_events
 
@@ -47,9 +61,32 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         from .deps import init_deps
+        from .lifecycle import InstanceLock, InstanceLockError
 
+        # 单实例锁：只在用默认数据目录时启用（测试/嵌入方显式注入 db_path 时跳过）。
+        lock = None
+        if db_path is None and not os.environ.get("XMOD_AAE_NO_INSTANCE_LOCK"):
+            try:
+                lock = InstanceLock(cfg.data_dir).acquire()
+            except InstanceLockError as exc:
+                raise RuntimeError(str(exc)) from exc
+        app.state.instance_lock = lock
         init_deps(db_path=db_path, cache_dir=cache_dir)
-        yield
+        try:
+            yield
+        finally:
+            # 退出：取消分析并有界等待，然后关停播放与连接（失败不让退出卡住）
+            try:
+                from .analysis_jobs import get_manager
+
+                get_manager().shutdown(timeout=5.0)
+            except Exception:  # noqa: BLE001
+                pass
+            from .deps import shutdown_deps
+
+            shutdown_deps()
+            if lock is not None:
+                lock.release()
 
     app = FastAPI(
         title="xMOD-AAE Web Server",
@@ -60,6 +97,10 @@ def create_app(
         openapi_url=None,  # 本地单机服务，不暴露 schema
     )
     app.state.xmod_config = cfg
+
+    # ── 契约层（P3-01）：统一错误信封 + 版本守卫 ────────────────
+    install_error_handlers(app)
+    install_version_guard(app)
 
     # ── 端点路由（token 鉴权见各 router）────────────────────────
     from .endpoints.analysis import router as analysis_router
@@ -81,13 +122,23 @@ def create_app(
     app.include_router(cache_router)
 
     # ── 健康/元信息（无需鉴权，供 run.py 探测端口就绪）────────────
-    @app.get("/api/health")
+    @app.get("/api/health", response_model=HealthResponse)
     async def health():
         deps = get_deps()
         return {
             "status": "ok",
             "driver": deps.current_driver_id,
             "db": os.path.basename(deps.store.db_path) if deps.store else None,
+        }
+
+    # ── 契约元信息（P3-01）：客户端自检版本与 schema 摘要 ──────────
+    @app.get(CONTRACT_PATH, dependencies=[Depends(require_token)], response_model=ContractInfo)
+    async def contract_info():
+        return {
+            "version": CONTRACT_VERSION,
+            "schemaDigest": schema_digest(),
+            "groups": list(GROUPS),
+            "legacyClientsAllowed": LEGACY_CLIENTS_ALLOWED,
         }
 
     # ── SSE 事件流（token 走查询参数）────────────────────────────
@@ -106,21 +157,29 @@ def create_app(
     # ── 静态托管 web/dist（SPA history 回退）─────────────────────
     dist: Path = get_web_dist_dir()
     if dist.is_dir():
-        assets = dist / "assets"
+        dist_root = dist.resolve()
+        assets = dist_root / "assets"
         if assets.is_dir():
             app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+        def _not_found() -> JSONResponse:
+            body = error_body(make_api_error(ErrorCode.not_found, "not found"))
+            return JSONResponse(body, status_code=404)
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa(full_path: str):
             if full_path.startswith("api/"):
-                return JSONResponse({"detail": "not found"}, status_code=404)
-            target = (dist / full_path).resolve() if full_path else dist.resolve()
-            # 防止 path traversal 逃出 dist
-            if not str(target).startswith(str(dist.resolve())):
-                return JSONResponse({"detail": "not found"}, status_code=404)
+                return _not_found()
+            target = (dist_root / full_path).resolve() if full_path else dist_root
+            # 防止 path traversal 逃出 dist：按路径分量判断，不能用字符串前缀
+            # （web/dist_evil 以 web/dist 为前缀，却不在 dist 目录内）
+            try:
+                target.relative_to(dist_root)
+            except ValueError:
+                return _not_found()
             if target.is_file():
                 return FileResponse(target)
-            return FileResponse(dist / "index.html")
+            return FileResponse(dist_root / "index.html")
 
     return app
 

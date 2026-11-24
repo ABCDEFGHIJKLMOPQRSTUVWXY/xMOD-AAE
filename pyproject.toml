@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xmod-aae"
+version = "0.1.0"
+description = "xMOD-AAE：本地有声阅读引擎（Vue Web + 本地 FastAPI）"
+readme = "README.md"
+requires-python = ">=3.11"
+# 基础组（core）：导入核心、创建应用、访问健康接口所需的最小集合，不含任何 UI。
+dependencies = [
+    "fastapi>=0.141.0",
+    "pydantic>=2.13",
+    "httpx>=0.27",
+    "chardet>=5.2",
+    "mutagen>=1.47",
+    "edge-tts>=6.1",
+    "keyring>=24.0",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+# web：起本地服务（uvicorn）与静态托管。
+web = ["uvicorn[standard]>=0.52.0"]
+# desktop：过渡期 Qt 桌面端（P5-06 删除；不进 core/web）。
+desktop = ["PyQt6>=6.7.0", "pygame>=2.5.0"]
+# dev：测试与开发工具。
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+xmod-aae = "xmod_aae.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+# 旧式顶层模块（src/config.py、src/secret_store.py）：过渡期随包一起装。
+py-modules = ["config", "secret_store"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = [
+    "xmod_aae*",
+    "server*",
+    "storage*",
+    "services*",
+    "text_processor*",
+    "tts_engine*",
+    "character_engine*",
+    "analysis_pipeline*",
+    "player*",
+    "ui*",
+]
+
+[tool.setuptools.package-data]
+xmod_aae = ["web_dist/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

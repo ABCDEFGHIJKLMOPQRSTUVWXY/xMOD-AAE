@@ -96,11 +96,109 @@ def init_deps(
     from .playback import PlaybackSession
 
     deps.playback = PlaybackSession(emit=get_hub().publish)
+    from .reader_service import ReaderService as _ReaderService
+
+    _reader = _ReaderService(deps)
     deps.playback.configure(
-        deps.cache_manager, deps.driver_manager, deps.current_driver_id
+        deps.cache_manager,
+        deps.driver_manager,
+        deps.current_driver_id,
+        advance_chapter=lambda book_id, chapter_index: _reader.build_chapter_view(
+            book_id, chapter_index
+        ),
     )
-    deps.playback._store = deps.store  # ack 起播时写进度
+    deps.playback.bind_store(deps.store)  # ack 起播时写进度
     return deps
+
+
+def invalidate_playback_plan(reason: str = "") -> dict:
+    """统一播放计划失效入口（P3-08）。
+
+    声音/驱动/人工归属/有效结果变化后调用：停止当前播放、按新参数重建同章的
+    chunk 列表并停在同一条句子。没有装载章节时是幂等空操作。
+    """
+    deps = get_deps()
+    session = deps.playback
+    if session is None:
+        return {
+            "rebuilt": False,
+            "reason": reason,
+            "bookId": "",
+            "chapterIndex": 0,
+            "chunkIndex": 0,
+            "error": "no_session",
+        }
+    from .reader_service import ReaderService
+
+    reader = ReaderService(deps)
+    return session.invalidate_plan(
+        rebuild=lambda book_id, chapter_index: reader.build_chapter_view(
+            book_id, chapter_index
+        ),
+        reason=reason,
+    )
+
+
+def shutdown_deps() -> None:
+    """应用关闭：停播 + 关闭仓库与库连接（可重复调用）。"""
+    global _deps
+    session = _deps.playback
+    if session is not None:
+        try:
+            session.stop()
+        except Exception:  # noqa: BLE001 - 退出路径不抛异常
+            pass
+    for closer in (_deps.analysis_repo, _deps.store):
+        if closer is None:
+            continue
+        try:
+            closer.close()
+        except Exception:  # noqa: BLE001
+            pass
+    _deps.analysis_repo = None
+    _deps.store = None
+
+
+def get_character_voice_service():
+    """角色/音色域服务工厂（P3-04）。"""
+    from services.character_voice_service import CharacterVoiceService
+    from storage.repository import AnalysisRepository
+
+    from .hub import get_hub
+
+    deps = get_deps()
+    return CharacterVoiceService(
+        store=deps.store,
+        driver_manager=deps.driver_manager,
+        repo_factory=lambda: AnalysisRepository(deps.store.db_path),
+        playback=deps.playback,
+        current_driver_id=lambda: deps.current_driver_id,
+        emit=get_hub().publish,
+        invalidate_plan=invalidate_playback_plan,
+    )
+
+
+def get_book_service():
+    """书籍域服务工厂（P3-03）：路由与章节端点的唯一依赖入口。"""
+    from services.book_service import BookService
+
+    from .analysis_jobs import get_manager
+    from .reader_service import ReaderService
+
+    deps = get_deps()
+    return BookService(
+        store=deps.store,
+        reader=ReaderService(deps),
+        playback=deps.playback,
+        active_job=get_manager().status,
+        books_dir=_books_dir,
+    )
+
+
+def _books_dir() -> str:
+    from config import get_books_dir
+
+    return get_books_dir()
 
 
 def get_deps() -> AppDeps:

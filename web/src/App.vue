@@ -18,17 +18,17 @@ let closeStream: (() => void) | null = null
 onMounted(() => {
   const handle = openEventStream(
     {
-      state_changed: (d) => player.applyEvent('state_changed', d as never),
-      chunk_changed: (d) => player.applyEvent('chunk_changed', d as never),
-      progress_updated: (d) => player.applyEvent('progress_updated', d as never),
-      play: (d) => player.applyEvent('play', d as never),
-      buffering: (d) => player.applyEvent('buffering', d as never),
-      pause: (d) => player.applyEvent('pause', d as never),
-      resume: (d) => player.applyEvent('resume', d as never),
-      stop: (d) => player.applyEvent('stop', d as never),
-      playback_finished: (d) => player.applyEvent('playback_finished', d as never),
-      playback_error: (d) => player.applyEvent('playback_error', d as never),
-      analysis_status: (d) => analysis.onStatusEvent(d as never),
+      state_changed: (d) => player.applyEvent('state_changed', d),
+      chunk_changed: (d) => player.applyEvent('chunk_changed', d),
+      progress_updated: (d) => player.applyEvent('progress_updated', d),
+      play: (d) => player.applyEvent('play', d),
+      buffering: (d) => player.applyEvent('buffering', d),
+      pause: (d) => player.applyEvent('pause', d),
+      resume: (d) => player.applyEvent('resume', d),
+      stop: (d) => player.applyEvent('stop', d),
+      playback_finished: (d) => player.applyEvent('playback_finished', d),
+      playback_error: (d) => player.applyEvent('playback_error', d),
+      analysis_status: (d) => analysis.onStatusEvent(d),
       characters_updated: async () => {
         if (bookStore.currentBookId) await bookStore.loadCharacters()
       },

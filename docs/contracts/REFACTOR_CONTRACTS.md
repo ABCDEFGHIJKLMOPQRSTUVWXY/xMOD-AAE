@@ -21,11 +21,11 @@
 | 名称 | 类型/格式 | 作用域 | 稳定性 | 当前实现 |
 |---|---|---|---|---|
 | `book_id` | 字符串（导入时生成） | 全书库 | 永久 | `books.id` |
-| `revision_id` | 目标：字符串 | 一次文本修订 | 永久；重解析产生新值 | **未实现**（P1-02） |
-| `chapter_id` | 自增整数 | 当前库 | 仅本次导入有效 | `chapters.id` |
+| `revision_id` | 字符串 | 一次文本修订 | 永久；重解析产生新值 | `storage/identity.py` + revision 表（P1-02/P2-02）；P3-03 起书籍/章节 DTO 暴露 `revisionId`/`revisionKind` |
+| `chapter_id` | 自增整数 | 当前库 | 仅本次导入有效 | `chapters.id`（**不得**出现在跨端 DTO；Web 用 `chapterIndex`） |
 | `segment_id` | `ch{chapter_index}:p{para_index}:s{span_index}` | 全书（按章节序号定位） | 同一修订内稳定；旁白 `span_index = -1` | `analysis_pipeline/models.py:14`、`pipeline.py:460`、`storage/repository.py:325` |
 | `analysis_chunk_id` | 字符串 | 一次切块计划 | 计划内唯一 | 切块器（`analysis_pipeline/chunk_builder.py`） |
-| `audio_chunk_id` | 目标：字符串 | 音频缓存 | 由缓存键推导 | 现状是缓存文件名 md5（`tts_engine/cache_manager.py`） |
+| `audio_chunk_id` | 字符串 | 音频缓存 | 由缓存键推导 | 缓存文件名 = 规范键 `v2`（`v2\|driver\|voice\|params\|text` 的 md5，**不含播放速率**；P3-07 前的含速率旧键仍可命中），见 `tts_engine/cache_manager.py` |
 | `play_request_id` | 目标：字符串 | 一次起播 | 唯一、不复用 | **未实现**（P3-06） |
 | `session_id` / `generation` | 目标：字符串 / 单调整数 | 一次播放会话 | generation 每次切书/跳转/停止递增 | **未实现**（P3-06） |
 | `attempt_id` | 目标：整数 | 一次分析尝试 | 追加，不覆盖 | **未实现**（P1-02） |
@@ -182,6 +182,32 @@ queued → running → completed
 
 **验收**：P3-06 的竞态测试——「A 书第 0 句切到 B 书第 0 句后旧 ACK 无效」「重复结束 ACK 不跳两句」。
 
+### P3-06 落地（2026-11-22）
+
+| 约定 | 实现 |
+|---|---|
+| 四标识 | `play` 事件带 `sessionId/generation/playRequestId/audioChunkId`；`audioChunkId` = P3-07 的规范缓存键 |
+| 事件信封 | 带数据的播放事件多三个字段：`sessionId/generation/version`（`version` 严格递增） |
+| 快照 | `GET /api/playback/state` 增加 `sessionId/generation/version/activeClientId/pendingPlayRequestId` |
+| ACK 严格匹配 | `PlaybackAckBody` 可带四标识；与当前待确认指令不一致 → `applied=false`（HTTP 200），不推进正文；同票据重复结束幂等；`started` 的 index 必须落在当前章节内（否则 `invalid_index`），带票时还须等于待确认指令的 index |
+| 代次递增 | `load_chapter`、`next`、`prev`、`seek`、`stop` 都开新代次并清空待确认指令 |
+| 单活动标签页 | 请求头 `X-Client-Id`；首个推进控制自动认领；非活动客户端 `load/play/seek/next/prev/ack` → 409 `conflict`；`POST /api/playback/takeover` 显式接管并使旧代次失效 |
+| 过渡窗口 | ACK 不带票 = 旧客户端，在 `LEGACY_CLIENTS_ALLOWED` 期间按旧语义受理（P5-06 关闭）；带票一律严格 |
+
+枢轴测试：`tests/server/test_playback_protocol.py`（12 条，含端点级 409 与 `applied` 标志）。
+
+### P3-09 追加（2026-11-22）
+
+- **章末 vs 书末**：末句有效结束且还有下一章 → 先用注入的视图加载器重建下一章，
+  成功后发 `chapter_finished`（null）再切换并继续播放；书末（或下一章读不到/空章）只发
+  `playback_finished`。`chapters_changed` 带 `{bookId, chapterIndex}`（`chapterIndex` 可选，
+  续章时给出目标章），前端可据此跟随。
+- **恢复位置**：`load_chapter(start_index=..., total_chapters=...)`；端点在同章时用
+  `books.position` 的 chunk 分量，越界钳制到最后一句。
+- **试听**：`POST /api/audio/preview` → `{chunkId, url, format, durationMs, cached}`，
+  音频走 `GET /api/audio/cache/{chunkId}`（仅接受 32 位十六进制键）。试听不装载正文、
+  不认领控制权、不改阅读进度，失败只回 `provider_unavailable`，不写会话 `error`。
+
 ## 7. 错误类型
 
 当前事实：错误以自然语言散落——`status()` 的 `error` 字符串、`playback_error` 事件的 `message`、HTTP 默认 `detail`。
@@ -214,7 +240,16 @@ queued → running → completed
 2. 语义改为 **patch**：只写提供的键；`null` 表示清除；密钥键只允许写，永不回读明文（只回 `has_*` 布尔）。
 3. 副作用显式化：LLM 配置只对新任务生效（在跑的任务用配置快照）；TTS 驱动/音色/缓存上限变更必须触发播放计划失效（P3-08 的 `invalidate_playback_plan`）。
 
-**验收**：P3-05 设置服务测试（白名单、patch 语义、密钥不回显、副作用触发）。
+**验收**：P3-05 设置服务测试（白名单、patch 语义、密钥不回显、副作用触发）——
+已落地为 `tests/test_settings_service.py`（13 条）与 `tests/server/test_api_endpoints.py` 的
+PUT/GET 双端用例。实现要点：
+
+- 白名单见 `services/settings_service.py::allowed_keys()`（驱动键还要在已注册驱动里）；
+- 整包校验失败 → 400 `invalid_request`，**一个键都不写**；
+- 凭据写入失败（系统凭据库不可用）→ 回滚本轮已写的普通设置，逐键进 `rejected`，
+  不广播 `settings_changed`；
+- 播放相关键（`tts_driver`/`narrator_*`）变化发布 `playback_plan_invalidated`
+  `{reason, keys}`（P3-08 消费）；`default_speed` 只是播放速率，不触发重合成。
 
 ## 9. 冻结与适配期限
 
@@ -234,12 +269,12 @@ queued → running → completed
 |---|---|---|
 | `chapter_view.v1.json` | 章节视图（段落 + 段内坐标 + chunk 音色） | 是：与 `ReaderService.build_chapter_view` 输出字段集一致 |
 | `analysis_job.v1.json` | 任务状态快照 | 是：与 `AnalysisJobManager.status()` 字段集一致 |
-| `playback_instruction.v1.json` | 目标播放指令（四标识） | 否：草案，P3-06 实现后纳入 |
+| `playback_instruction.v1.json` | 播放指令（四标识 + 事件信封） | 是：P3-06 起由 `PlaybackPlayEvent` 校验 |
 | `error.v1.json` | 错误结构 | 是：P3-01 起由 `ApiError` 校验（§11） |
 | `error.conflict_stale.v1.json` | 修订已过期（409 conflict）样例 | 是：P3-01 |
 | `analysis_states/*.v1.json` | 任务生命周期样例（queued/cancelling/partial/cancelled/interrupted/failed） | 是：P3-01，逐份按 `AnalysisStatus` 校验 |
 | `sse_unknown_event.v1.json` | 未知 SSE 事件（前向兼容样例） | 是：P3-01，断言该事件名**不在**注册表 |
-| `settings_patch.v1.json` | 目标 patch 请求/响应 | 否：草案，P3-05 实现后纳入 |
+| `settings_patch.v1.json` | patch 请求/响应（applied / rejected / 遮蔽后的 settings） | 是：P3-05 起由 `SettingsBody` / `SettingsPatchResult` 校验 |
 
 浏览器回归执行方式（P0 现状 → P4 目标）：
 
@@ -281,11 +316,14 @@ src/server/contracts/*.py  ──contract_schema()──▶ docs/contracts/schem
 
 **本轮冻结范围**：books/chapters/reader/characters（含请求体）、analysis 任务状态与
 事件、playback 快照/控制/ack 与事件、settings/voices/cache 响应、`/api/health`、
-`/api/contract`。**不在本轮**：settings 的键白名单与 patch 语义（P3-05）、播放四标识
-与代次（P3-06）、播放计划失效（P3-08）、按修订的书籍 DTO（P3-03）。前四份 fixture 中
+`/api/contract`。**P3-05 已补齐**：settings 的键白名单、patch 语义与密钥 retain/set/clear（见 §8）。
+**P3-06 已补齐**：播放四标识、代次/版本、ACK 票据与单活动标签页（见 §6 的落地表）。
+**仍不在本轮**：播放计划失效的**消费方**（P3-08；P3-05 只发布
+`playback_plan_invalidated` 意图）、按修订的书籍 DTO（P3-03）。前四份 fixture 中
 `playback_instruction.v1.json` 仍是 P3-06 的目标草案，`settings_patch.v1.json` 仍是
 P3-05 的目标草案。
 
-**已知边界**：`GET/PUT /api/settings` 线上仍是键值字典（`SettingsView` =
-`Record<string, string | boolean>`），因为服务端此刻没有键白名单；P3-05 收紧为具名
-模型时按本§升级。
+**已知边界**：`GET /api/settings` 的响应仍是键值字典（`SettingsView` =
+`Record<string, string | boolean>`）：值的集合由 settings 表内容决定，但**写入**已被
+白名单约束；`PUT` 的响应是具名的 `SettingsPatchResult`。若 P4-02 需要穷举键，可按
+本§把 `SettingsView` 收紧为具名模型（只增不改即可）。

@@ -4,6 +4,8 @@
     "chapterIndex": 0,
     "title": "第一章 归乡",
     "totalChapters": 100,
+    "revisionId": "legacy:fixture-book:a25275e126961aa4",
+    "revisionKind": "legacy",
     "paragraphs": [
       {
         "paraIndex": 0,
@@ -676,6 +678,8 @@
     "chapterIndex": 1,
     "title": "第二章 夜话",
     "totalChapters": 100,
+    "revisionId": "legacy:fixture-book:a25275e126961aa4",
+    "revisionKind": "legacy",
     "paragraphs": [
       {
         "paraIndex": 0,
@@ -1131,6 +1135,8 @@
     "chapterIndex": 99,
     "title": "第一百章 故人",
     "totalChapters": 100,
+    "revisionId": "legacy:fixture-book:a25275e126961aa4",
+    "revisionKind": "legacy",
     "paragraphs": [
       {
         "paraIndex": 0,

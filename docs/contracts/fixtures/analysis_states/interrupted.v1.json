@@ -1,0 +1,17 @@
+{
+  "state": "interrupted",
+  "phase": "interrupted",
+  "jobId": "job-8f21",
+  "kind": "reanalyze",
+  "bookId": "fixture-book",
+  "segmentIds": [
+    "ch0:p1:s0"
+  ],
+  "current": 2,
+  "total": 6,
+  "message": "进程中断，可继续",
+  "error": null,
+  "resultCount": 1,
+  "cancelSeq": 0,
+  "interrupted": true
+}

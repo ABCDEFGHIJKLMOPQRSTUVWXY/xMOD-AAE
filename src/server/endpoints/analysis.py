@@ -8,25 +8,25 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from ..analysis_jobs import JobConflictError, get_manager
 from ..auth import require_token
+from ..contracts import (
+    AnalysisStartResponse,
+    AnalysisStatus,
+    ReanalyzeBody,
+    StartAnalysisBody,
+)
 
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 
 
-class StartBody(BaseModel):
-    bookId: str
-
-
-class ReanalyzeBody(BaseModel):
-    bookId: str
-    segmentIds: list[str] = Field(default_factory=list)
-
-
-@router.post("/start", dependencies=[Depends(require_token)])
-async def start_analysis(body: StartBody):
+@router.post(
+    "/start",
+    dependencies=[Depends(require_token)],
+    response_model=AnalysisStartResponse,
+)
+async def start_analysis(body: StartAnalysisBody):
     manager = get_manager()
     try:
         job = manager.start_full(body.bookId)
@@ -41,7 +41,11 @@ async def start_analysis(body: StartBody):
     }
 
 
-@router.post("/reanalyze", dependencies=[Depends(require_token)])
+@router.post(
+    "/reanalyze",
+    dependencies=[Depends(require_token)],
+    response_model=AnalysisStartResponse,
+)
 async def reanalyze(body: ReanalyzeBody):
     manager = get_manager()
     if not body.segmentIds:
@@ -60,13 +64,21 @@ async def reanalyze(body: ReanalyzeBody):
     }
 
 
-@router.post("/cancel", dependencies=[Depends(require_token)])
+@router.post(
+    "/cancel",
+    dependencies=[Depends(require_token)],
+    response_model=AnalysisStatus,
+)
 async def cancel_analysis():
     manager = get_manager()
     manager.cancel()
     return manager.status()
 
 
-@router.get("/status", dependencies=[Depends(require_token)])
+@router.get(
+    "/status",
+    dependencies=[Depends(require_token)],
+    response_model=AnalysisStatus,
+)
 async def analysis_status():
     return get_manager().status()

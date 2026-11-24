@@ -82,7 +82,16 @@ def test_canonical_view_matches_golden_without_opening_txt(seeded, chapter_index
             ctx["book_id"], chapter_index
         )
 
-    assert view == _golden()[f"chapter_{chapter_index}"]
+    # 段落/坐标/音色必须与 legacy 黄金逐字段一致；只有读侧修订不同（这正是 P3-03 要可见的）
+    assert view["revisionKind"] == "canonical"
+    assert view["revisionId"].startswith("canonical:")
+    assert {
+        key: value for key, value in view.items() if key not in ("revisionId", "revisionKind")
+    } == {
+        key: value
+        for key, value in _golden()[f"chapter_{chapter_index}"].items()
+        if key not in ("revisionId", "revisionKind")
+    }
 
 
 def test_chapter_titles_come_from_revision(seeded):

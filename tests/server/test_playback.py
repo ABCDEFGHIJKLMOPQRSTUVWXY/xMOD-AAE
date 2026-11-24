@@ -32,6 +32,18 @@ def _ready(chunk: SessionChunk):
     chunk.ready_event.set()
 
 
+_ENVELOPE = {"sessionId", "generation", "version"}
+
+
+def _event(event: dict, expected: dict, dynamic: tuple[str, ...] = ()) -> None:
+    """精确断言事件字段集：信封 + 期望字段 + 显式声明的动态字段。
+
+    多一个意外字段也算契约漂移（子集断言会把它放过去）。
+    """
+    assert set(event) == _ENVELOPE | set(expected) | set(dynamic), event
+    assert all(event.get(key) == value for key, value in expected.items())
+
+
 # ── 契约：SessionChunk 字段名须与预载核心 ChunkInfo 一致 ───────────
 def test_session_chunk_carries_driver_id_from_view():
     """回归：view 的 ``driver`` 必须落到 ``SessionChunk.driver_id``。
@@ -121,9 +133,11 @@ def test_play_starts_cached_chunk_immediately(session, events):
 
     assert session.is_playing
     assert session._waiting_start is None
-    assert events.by("chunk_changed") == [
-        {"index": 0, "paraIndex": 0, "start": 0, "end": 2}
-    ]
+    assert len(events.by("chunk_changed")) == 1
+    _event(
+        events.by("chunk_changed")[0],
+        {"index": 0, "paraIndex": 0, "start": 0, "end": 2},
+    )
     assert events.by("play")[0]["index"] == 0
 
 
@@ -184,9 +198,12 @@ def test_auto_advance_waits_for_next_chunk(session, events):
     session.ack_chunk_ended(0)
 
     assert session._waiting_start == 1
-    assert events.by("play") == [
-        {"index": 0, "url": "/api/audio/books//chapters/0/chunks/0", "rate": 1.0}
-    ]
+    assert len(events.by("play")) == 1
+    _event(
+        events.by("play")[0],
+        {"index": 0, "url": "/api/audio/books//chapters/0/chunks/0", "rate": 1.0},
+        dynamic=("playRequestId", "audioChunkId"),
+    )
 
     _ready(chunks[1])
     session._on_chunk_ready(1)
@@ -204,7 +221,7 @@ def test_playback_completes_at_end_of_chunks(session, events):
 
     assert not session.is_playing
     assert events.by("playback_finished") == [None]
-    assert events.by("state_changed")[-1] == {"playing": False, "paused": False}
+    _event(events.by("state_changed")[-1], {"playing": False, "paused": False})
 
 
 # ── 语义 7：失败只报一次并停播 ───────────────────────────────────
@@ -278,7 +295,7 @@ def test_stop_clears_waiting_and_state(session, events):
 
     assert session._waiting_start is None
     assert not session.is_playing and not session.is_paused
-    assert events.by("state_changed")[-1] == {"playing": False, "paused": False}
+    _event(events.by("state_changed")[-1], {"playing": False, "paused": False})
 
 
 def test_retry_after_failure_resets_guard_and_failed_flag(session, events):

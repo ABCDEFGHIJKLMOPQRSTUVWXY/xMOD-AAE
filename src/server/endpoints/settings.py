@@ -8,27 +8,23 @@ GET 永不回传明文密钥：``mimo_api_key``/``llm_api_key`` 一律返回空�
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 
-from secret_store import clear_secret, is_secret_key, set_secret
+from services.settings_service import SettingsService, SettingsValidationError
+from ..hub import get_hub
 
 from ..auth import require_token
-from ..deps import get_deps
+from ..contracts import (
+    ContractError,
+    ErrorCode,
+    LlmTestBody,
+    LlmTestResponse,
+    SettingsBody,
+    SettingsPatchResult,
+    SettingsView,
+)
+from ..deps import get_deps, invalidate_playback_plan
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
-
-_SECRET_KEYS = ("mimo_api_key", "llm_api_key")
-
-
-class SettingsBody(BaseModel):
-    settings: dict[str, str]
-
-
-class LlmTestBody(BaseModel):
-    mode: str = ""  # ollama | cloud（缺省按已存 llm_mode）
-    endpoint: str = ""
-    model: str = ""
-    apiKey: str = ""
 
 
 def _store():
@@ -38,62 +34,41 @@ def _store():
     return deps.store
 
 
-def _mask(settings: dict[str, str]) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for key, value in settings.items():
-        if is_secret_key(key):
-            continue
-        out[key] = value
-    out["mimo_api_key"] = ""
-    out["llm_api_key"] = ""
-    out["has_mimo_api_key"] = bool(settings.get("mimo_api_key"))
-    out["has_llm_api_key"] = bool(settings.get("llm_api_key"))
-    return out
-
-
-@router.get("", dependencies=[Depends(require_token)])
-async def get_settings():
-    settings = _store().get_all_settings()
-    return _mask(settings)
-
-
-@router.put("", dependencies=[Depends(require_token)])
-async def put_settings(body: SettingsBody):
-    store = _store()
+def _service() -> SettingsService:
     deps = get_deps()
-    for key, value in body.settings.items():
-        value = value or ""
-        if is_secret_key(key):
-            if not value:
-                clear_secret(key)
-            else:
-                set_secret(key, value)
-            continue
-        store.set_setting(key, value)
-
-    _apply_driver_if_changed(deps, body.settings)
-    from ..hub import get_hub
-
-    get_hub().publish("settings_changed", None)
-    return _mask(store.get_all_settings())
+    if deps.store is None:
+        raise HTTPException(status_code=503, detail="存储未初始化")
+    return SettingsService(
+        deps, emit=get_hub().publish, invalidate_plan=invalidate_playback_plan
+    )
 
 
-def _apply_driver_if_changed(deps, new_settings: dict[str, str]) -> None:
-    """tts_driver 变更后：更新 current 驱动、重配会话合成环境并停播。"""
-    if "tts_driver" not in new_settings:
-        return
-    new_driver = deps.driver_manager.get_driver(new_settings["tts_driver"])
-    if new_driver is None:
-        return
-    deps.current_driver_id = new_driver.id
-    session = deps.playback
-    if session is not None:
-        session.configure(deps.cache_manager, deps.driver_manager, new_driver.id)
-        with session._lock:
-            session.stop_locked()
+@router.get("", dependencies=[Depends(require_token)], response_model=SettingsView)
+async def get_settings():
+    """GET 永不回明文密钥：只给空串 + has_* 布尔（契约 §8）。"""
+    return _service().masked()
 
 
-@router.post("/llm/test", dependencies=[Depends(require_token)])
+@router.put("", dependencies=[Depends(require_token)], response_model=SettingsPatchResult)
+async def put_settings(body: SettingsBody):
+    """patch 语义：只写出现的键；校验失败整包拒绝；凭据失败逐键报告并回滚。"""
+    service = _service()
+    try:
+        outcome = service.apply(body.settings)
+    except SettingsValidationError as exc:
+        raise ContractError(ErrorCode.invalid_request, str(exc), entity_id="settings") from exc
+    return {
+        "applied": outcome.applied,
+        "rejected": outcome.rejected,
+        "settings": service.masked(),
+    }
+
+
+@router.post(
+    "/llm/test",
+    dependencies=[Depends(require_token)],
+    response_model=LlmTestResponse,
+)
 async def test_llm(body: LlmTestBody):
     """测试 LLM 连接：ollama 分支探测本地；cloud 分支发起最小 chat 请求。
 

@@ -7,6 +7,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import require_token
+from ..contracts import CacheClearResponse, CacheInfo
 from ..deps import get_deps
 
 router = APIRouter(prefix="/api/cache", tags=["cache"])
@@ -34,7 +35,7 @@ def _stat(cache) -> tuple[int, float]:
     return count, total / (1024 * 1024)
 
 
-@router.get("/info", dependencies=[Depends(require_token)])
+@router.get("/info", dependencies=[Depends(require_token)], response_model=CacheInfo)
 async def cache_info():
     cache = _cache()
     # 查看缓存即执行一次上限淘汰：Web 端此前无处触发 enforce_size_limit，
@@ -52,7 +53,11 @@ async def cache_info():
     }
 
 
-@router.post("/clear", dependencies=[Depends(require_token)])
+@router.post(
+    "/clear",
+    dependencies=[Depends(require_token)],
+    response_model=CacheClearResponse,
+)
 async def clear_cache():
     cache = _cache()
     count, _ = _stat(cache)

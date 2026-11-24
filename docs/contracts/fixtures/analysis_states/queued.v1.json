@@ -1,0 +1,14 @@
+{
+  "state": "running",
+  "phase": "queued",
+  "jobId": "job-8f21",
+  "kind": "full",
+  "bookId": "fixture-book",
+  "segmentIds": [],
+  "current": 0,
+  "total": 48,
+  "message": "已排队，等待执行",
+  "error": null,
+  "resultCount": 0,
+  "cancelSeq": 0
+}

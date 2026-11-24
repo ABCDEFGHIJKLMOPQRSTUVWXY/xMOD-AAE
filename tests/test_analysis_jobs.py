@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from character_engine.character_store import CharacterStore
 from server.analysis_jobs import (
     AnalysisJobManager,
+    DefaultJobPublisher,
     JobCancelled,
     JobConflictError,
 )
@@ -195,3 +197,51 @@ def test_restart_marks_interrupted_without_rerunning(env):
     assert status["phase"] == "interrupted"
     assert status.get("interrupted") is True
     assert publisher.calls == 0, "重启不得自动恢复任务（避免再次计费）"
+
+
+class _Playback:
+    def __init__(self, book_id: str = "b1") -> None:
+        self.book_id = book_id
+        self.unloaded = 0
+
+    def is_loaded(self, book_id: str) -> bool:
+        return bool(book_id) and self.book_id == book_id
+
+    def unload(self) -> None:
+        self.unloaded += 1
+        self.book_id = ""
+
+
+class _Driver:
+    id = "edge-tts"
+
+    def get_voices(self):
+        return [{"name": "旁白"}]
+
+    def get_default_narrator_voice(self):
+        return "旁白"
+
+
+class _DriverManager:
+    def get_driver(self, driver_id):
+        return _Driver() if driver_id in ("", "edge-tts") else None
+
+    def get_current_driver(self):
+        return _Driver()
+
+
+def test_apply_results_unloads_loaded_playback(env):
+    """分析完成替换正文后：只经 unload() 清空会话，不直改私有字段。"""
+    store, _repo_factory, emit, events = env
+    playback = _Playback("b1")
+    deps = SimpleNamespace(
+        store=store,
+        playback=playback,
+        driver_manager=_DriverManager(),
+        current_driver_id="edge-tts",
+    )
+
+    DefaultJobPublisher(emit).apply_results("b1", [], deps)
+
+    assert playback.unloaded == 1
+    assert any(name == "chapters_changed" for name, _data in events)

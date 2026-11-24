@@ -1,39 +1,33 @@
 # -*- coding: utf-8 -*-
 """TTS 合成预载核心（从 player/chunk_queue.run 抽取，双端共享）。
 
-- PyQt ``ChunkQueue.run`` 与 Web 无头预载（``src/server/playback.py`` 经
-  ``asyncio.to_thread``）复用同一个合成循环，避免双份语义漂移；
+- PyQt ``ChunkQueue.run`` 与 Web 无头预载（``src/server/playback.py``）复用同一个
+  合成循环，避免双份语义漂移；
 - 纯 Python，不依赖 PyQt/FastAPI，只约定回调接口：
 
     on_ready(index)    —— chunk 音频文件已就绪（mp3_path + ready_event 已设）
     on_failed(index)   —— 合成失败（重试后仍无产物；chunk.failed 已置位）
 
-语义与 ``ChunkQueue.run`` 逐行一致（详见 docstring 底部）：
-    - 只处理 [start_index, start_index + 1 + preload_count) 窗口；
-    - 已失败/已就绪的 chunk 直接回调不重复合成；
-    - 每次实际合成后短暂 sleep（可注入为 0，测试/服务端用）。
+P3-07 起的三条约束：
+
+1. **有界**：只处理 ``[start_index, start_index + 1 + preload_count)`` 窗口；
+2. **固定计划**：进入循环前把窗口拷成 ``plan``，上层随后替换/清空 chunks 也不会让
+   本轮多合成或错序；
+3. **取消标记**：每步都查 ``cancelled()``，取消后立即停手但**已写好的缓存保留**——
+   旧预载可以完成缓存，但不能触发新播放（起播判定在播放会话里按 token 丢弃）。
 """
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from tts_engine.audio_result import read_duration_ms
+
 
 def _mutagen_duration(path: str) -> float:
     """按扩展名读取音频时长（秒）；失败返回 0。"""
-    try:
-        ext = os.path.splitext(path)[1].lower()
-        if ext == ".wav":
-            from mutagen.wave import WAVE
-
-            return float(WAVE(path).info.length)
-        from mutagen.mp3 import MP3
-
-        return float(MP3(path).info.length)
-    except Exception:
-        return 0.0
+    return read_duration_ms(path) / 1000.0
 
 
 def synthesize_range(
@@ -57,42 +51,75 @@ def synthesize_range(
         chunks: 有序 chunk 列表。每项需具备 ``text/voice_id/voice_params``、
             ``ready_event``（threading.Event）、``mp3_path/failed`` 可变字段；
             可能带 ``driver_id``（未带则回落 default_driver_id）。
-        cache_manager: 提供 ``get_or_synthesize(text, voice, speed,
-            synthesize_fn, driver_id=..., voice_params=...) -> path|None``。
+        cache_manager: 首选提供 ``get_or_synthesize_result(...) -> AudioResult``；
+            只有 ``get_or_synthesize(...) -> path|None`` 时也能工作（兼容旧替身）。
         driver_manager: 提供 ``get_driver(driver_id)``（None 回退当前驱动）。
         on_ready / on_failed: 就绪/失败回调（index）。
         is_cancelled: 取消探针（缺省永不取消）。
-        inter_chunk_sleep: 每次实际合成后的节流间隔（Qt 线程 0.15s；
-            测试/无头传 0）。
-        read_duration: 时长读取函数（缺省 mutagen 按扩展名读取；传 None 跳过）。
+        inter_chunk_sleep: 每次实际合成后的节流间隔（Qt 线程 0.15s；测试/无头传 0）。
+        read_duration: 时长读取函数（仅在结果不带时长时兜底；传 None 跳过）。
     """
     cancelled = is_cancelled or (lambda: False)
     end = min(start_index + 1 + preload_count, len(chunks))
+    plan = [(index, chunks[index]) for index in range(start_index, end)]
 
-    for i in range(start_index, end):
+    for index, chunk in plan:
         if cancelled():
             break
 
-        chunk = chunks[i]
-
         if getattr(chunk, "failed", False):
             if on_failed:
-                on_failed(i)
+                on_failed(index)
             continue
 
         if chunk.ready_event.is_set() and chunk.mp3_path:
             if on_ready:
-                on_ready(i)
+                on_ready(index)
             continue
 
         driver = _resolve_driver(chunk, driver_manager, default_driver_id)
         if driver is None:
             chunk.failed = True
             if on_failed:
-                on_failed(i)
+                on_failed(index)
             continue
 
-        path = cache_manager.get_or_synthesize(
+        path, duration_ms = _synthesize(chunk, driver, cache_manager, speed)
+
+        if path and not cancelled():
+            chunk.mp3_path = path
+            if duration_ms <= 0.0 and read_duration is not None:
+                try:
+                    duration_ms = read_duration(path) * 1000.0
+                except Exception:
+                    duration_ms = 0.0
+            chunk.duration_ms = duration_ms
+            chunk.ready_event.set()
+            if on_ready:
+                on_ready(index)
+        elif not cancelled():
+            # 合成重试后仍失败：标记 chunk，让上层显式报错而非永久等待
+            chunk.failed = True
+            if on_failed:
+                on_failed(index)
+
+        if not cancelled() and inter_chunk_sleep:
+            time.sleep(inter_chunk_sleep)
+
+        # 每次实际合成后按上限淘汰旧文件；使用中的文件由 CacheManager 自己跳过。
+        if not cancelled():
+            try:
+                cache_manager.enforce_size_limit()
+            except Exception:
+                # 淘汰失败不得影响播放链路（只读文件系统/权限等）
+                pass
+
+
+def _synthesize(chunk: Any, driver: Any, cache_manager: Any, speed: float):
+    """返回 (路径, 时长毫秒)；优先用 P3-07 的统一结果接口。"""
+    result_getter = getattr(cache_manager, "get_or_synthesize_result", None)
+    if result_getter is not None:
+        result = result_getter(
             chunk.text,
             chunk.voice_id,
             speed,
@@ -100,34 +127,21 @@ def synthesize_range(
             driver_id=driver.id,
             voice_params=chunk.voice_params,
         )
+        ok = getattr(result, "ok", None)
+        if ok is None:
+            ok = bool(getattr(result, "path", None))
+        path = getattr(result, "path", None) if ok else None
+        return path, float(getattr(result, "duration_ms", 0.0) or 0.0)
 
-        if path and not cancelled():
-            chunk.mp3_path = path
-            if read_duration is not None:
-                try:
-                    chunk.duration_ms = read_duration(path) * 1000.0
-                except Exception:
-                    chunk.duration_ms = 0.0
-            chunk.ready_event.set()
-            if on_ready:
-                on_ready(i)
-        elif not cancelled():
-            # 合成重试后仍失败：标记 chunk，让上层显式报错而非永久等待
-            chunk.failed = True
-            if on_failed:
-                on_failed(i)
-
-        if not cancelled() and inter_chunk_sleep:
-            time.sleep(inter_chunk_sleep)
-
-        # 每次实际合成后按上限淘汰旧文件：CacheManager 自身的 max_size_mb
-        # 此前无任何生产调用点，缓存会无界增长（扫描确认的死代码）。
-        if not cancelled():
-            try:
-                cache_manager.enforce_size_limit()
-            except Exception:
-                # 淘汰失败不得影响播放链路（只读文件系统/权限等）
-                pass
+    path = cache_manager.get_or_synthesize(
+        chunk.text,
+        chunk.voice_id,
+        speed,
+        driver.synthesize,
+        driver_id=driver.id,
+        voice_params=chunk.voice_params,
+    )
+    return path, 0.0
 
 
 def _resolve_driver(chunk: Any, driver_manager: Any, default_driver_id: str):
