@@ -291,6 +291,22 @@ def test_client_claim_and_takeover(session):
     assert playback.client_allowed("tab-a") is False
 
 
+def test_takeover_broadcasts_active_client(session):
+    """接管必须广播新的活动客户端：旧标签页据此停止本地音频（P4 复核）。"""
+    playback, events = session
+    playback.load_chapter("book-a", 0, "第一章", [_chunk(0)])
+    playback.play()
+    assert playback.claim_client("tab-a") is True
+
+    assert playback.claim_client("tab-b", takeover=True) is True
+    playback.broadcast_state()
+
+    state = [data for name, data in events if name == "state_changed"][-1]
+    assert isinstance(state, dict)
+    assert state["activeClientId"] == "tab-b"
+    # 代次已递增：旧标签页的 ACK 票据随之后失效
+    assert state["generation"] == playback.generation
+
 # ── 端点级：头、409、ack 结果 ────────────────────────────────────────
 @pytest.fixture
 def env(tmp_path):

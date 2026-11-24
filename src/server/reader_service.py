@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +35,38 @@ from .deps import AppDeps, get_deps
 _DEFAULT_DRIVER_ID = "edge-tts"
 
 CANONICAL_KIND = "canonical"
+
+#: 规范修订文本缓存（P4 性能）。规范修订内容不可变（revision_id 含内容指纹，
+#: 换文本/解析器就是新修订），所以按 (库路径, 修订 ID) 缓存是安全的。
+#: 没有它每次章节查询都要把整本规范文本读进内存并构造 Python 字符串：
+#: 实测 11.1M 字 / 21.8 MB 小说单次 66 ms（占单章视图 81 ms 的八成）。
+_TEXT_CACHE_MAX = 2
+_text_cache: "OrderedDict[tuple[str, str], str]" = OrderedDict()
+_text_cache_lock = threading.Lock()
+
+
+def clear_revision_text_cache() -> None:
+    """清空规范文本缓存（测试隔离与数据目录切换时使用）。"""
+    with _text_cache_lock:
+        _text_cache.clear()
+
+
+def _load_revision_text(repo, db_path: str, revision_id: str) -> str | None:
+    """取规范修订全文：优先命中进程内缓存，未命中才查库并写入（LRU 2）。"""
+    key = (db_path or "", revision_id)
+    with _text_cache_lock:
+        cached = _text_cache.get(key)
+        if cached is not None:
+            _text_cache.move_to_end(key)
+            return cached
+    text = repo.get_revision_text(revision_id)
+    if text is not None:
+        with _text_cache_lock:
+            _text_cache[key] = text
+            _text_cache.move_to_end(key)
+            while len(_text_cache) > _TEXT_CACHE_MAX:
+                _text_cache.popitem(last=False)
+    return text
 
 
 @dataclass
@@ -267,7 +301,7 @@ class ReaderService:
         revision_id = data.revision_id
         repo = self._open_repo()
         try:
-            text = repo.get_revision_text(revision_id)
+            text = _load_revision_text(repo, self.store.db_path, revision_id)
             if text is None:
                 raise FileNotFoundError(
                     f"规范修订缺少文本: {revision_id}（不应回退到原 TXT）"

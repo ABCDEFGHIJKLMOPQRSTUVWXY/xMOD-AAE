@@ -7,6 +7,7 @@ P3-03 起这里只做参数校验与错误映射：读写逻辑全在 ``services
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from services.book_service import (
     BookConflictError,
@@ -30,7 +31,12 @@ async def list_books():
 async def import_book(file: UploadFile):
     raw = await file.read()
     try:
-        return get_book_service().import_txt(file.filename, raw)
+        # 导入含解码 + 规范修订登记（实测 21.8 MB 小说 ~6.6 s），属于阻塞的
+        # 文件/CPU/数据库操作：必须离开事件循环线程，否则 SSE 心跳、进度和
+        # 其他请求会被整段卡住（REFACTOR_PLAN §7.1）。
+        return await run_in_threadpool(
+            get_book_service().import_txt, file.filename, raw
+        )
     except BookImportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BookConflictError as exc:

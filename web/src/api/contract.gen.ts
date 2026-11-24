@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：ce1e67b691f5d46a
+// 契约版本：1；schema digest：bd288d5a5b9b8019
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "ce1e67b691f5d46a" as const
+export const CONTRACT_SCHEMA_DIGEST = "bd288d5a5b9b8019" as const
 
 export interface AckResult {
   ok: boolean
@@ -361,6 +361,7 @@ export interface PlaybackStateEvent {
   version: number
   playing: boolean
   paused: boolean
+  activeClientId?: string | null
 }
 
 export interface PlaybackVolumeBody {

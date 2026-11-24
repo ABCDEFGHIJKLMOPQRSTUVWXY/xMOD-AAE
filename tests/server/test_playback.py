@@ -221,7 +221,10 @@ def test_playback_completes_at_end_of_chunks(session, events):
 
     assert not session.is_playing
     assert events.by("playback_finished") == [None]
-    _event(events.by("state_changed")[-1], {"playing": False, "paused": False})
+    _event(
+        events.by("state_changed")[-1],
+        {"playing": False, "paused": False, "activeClientId": ""},
+    )
 
 
 # ── 语义 7：失败只报一次并停播 ───────────────────────────────────
@@ -295,7 +298,10 @@ def test_stop_clears_waiting_and_state(session, events):
 
     assert session._waiting_start is None
     assert not session.is_playing and not session.is_paused
-    _event(events.by("state_changed")[-1], {"playing": False, "paused": False})
+    _event(
+        events.by("state_changed")[-1],
+        {"playing": False, "paused": False, "activeClientId": ""},
+    )
 
 
 def test_retry_after_failure_resets_guard_and_failed_flag(session, events):

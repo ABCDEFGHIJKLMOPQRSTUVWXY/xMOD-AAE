@@ -232,3 +232,43 @@ describe('player store 快照恢复', () => {
     expect(store.snapshot.activeClientId).toBe('client-1')
   })
 })
+describe('player store 单活动标签页（P4 复核）', () => {
+  it('观察端不会依据快照起播（刷新落在第二标签页时不抢声音）', async () => {
+    const store = await freshStore()
+    store.align(snapshot({ activeClientId: 'other-tab' }))
+    expect(engineState.play).not.toHaveBeenCalled()
+    expect(engineState.stop).toHaveBeenCalled()
+    expect(store.observing).toBe(true)
+  })
+
+  it('观察端忽略 play 指令，不认领、不起播', async () => {
+    const store = await freshStore()
+    store.align(snapshot({ activeClientId: 'other-tab' }))
+    engineState.play.mockClear()
+    store.applyEvent('play', playEvent({ version: 21, playRequestId: 'req-2' }))
+    expect(engineState.play).not.toHaveBeenCalled()
+    expect(store.pending).toBeNull()
+  })
+
+  it('被接管后收到 state_changed 广播：停止本地音频并转入观察态', async () => {
+    const store = await freshStore()
+    store.align(snapshot()) // 自己是活动客户端 → 起播
+    expect(engineState.play).toHaveBeenCalled()
+    engineState.play.mockClear()
+    engineState.stop.mockClear()
+
+    store.applyEvent('state_changed', {
+      sessionId: 's1',
+      generation: 3,
+      version: 30,
+      playing: true,
+      paused: false,
+      activeClientId: 'other-tab',
+    })
+
+    expect(engineState.stop).toHaveBeenCalled()
+    expect(engineState.play).not.toHaveBeenCalled()
+    expect(store.snapshot.activeClientId).toBe('other-tab')
+    expect(store.observing).toBe(true)
+  })
+})

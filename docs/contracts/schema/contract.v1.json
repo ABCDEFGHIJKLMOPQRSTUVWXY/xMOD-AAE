@@ -1989,7 +1989,20 @@
       "type": "object"
     },
     "PlaybackStateEvent": {
+      "description": "播放状态变化；带当前活动客户端，接管时旧标签页据此让出声音。",
       "properties": {
+        "activeClientId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Activeclientid"
+        },
         "generation": {
           "title": "Generation",
           "type": "integer"

@@ -157,6 +157,42 @@ def test_import_accepts_gbk_and_rejects_undecodable(ctx):
         service.import_txt("空白.txt", "  \n\n  ".encode("utf-8"))
 
 
+
+
+def test_import_registers_canonical_reading_revision(ctx):
+    """导入即登记规范读侧修订（P4 性能）。
+
+    没有它，读侧每次章节查询都会重新打开并解析整本 TXT（11.1M 字 / 21.8 MB
+    小说实测 ~4.0 s/章）；登记后同一本书走按章读取（~0.08 s/章）。
+    """
+    service = ctx["make"]()
+    text = "第一章 风起\n\n正文内容。\n\n第二章 云涌\n\n再一段。"
+    book = service.import_txt("新书.txt", text.encode("utf-8"))
+
+    assert book["revisionKind"] == "canonical"
+    chapter_list = service.chapter_list(book["id"])
+    assert chapter_list["revisionKind"] == "canonical"
+    assert chapter_list["revisionId"] == book["revisionId"]
+    view = service.chapter_view(book["id"], 0)
+    assert view["revisionKind"] == "canonical"
+
+
+def test_import_survives_revision_registration_failure(ctx, monkeypatch):
+    """读侧登记失败只降级为旧修订读取，不能把用户的书回滚掉。"""
+    from storage.repository import AnalysisRepository
+
+    def boom(self, *args, **kwargs):
+        raise RuntimeError("磁盘写满")
+
+    monkeypatch.setattr(AnalysisRepository, "sync_canonical_revision", boom)
+    service = ctx["make"]()
+    book = service.import_txt("降级.txt", "第一章 风起\n\n正文。".encode("utf-8"))
+
+    assert book["revisionKind"] == "legacy"
+    assert os.path.exists(book["filepath"])
+    assert book["id"] in [item["id"] for item in service.list_books()]
+
+
 def test_import_txt_cleans_file_when_registration_fails(ctx, monkeypatch):
     """落盘成功但登记失败：不得留下孤儿书籍文件。"""
     service = ctx["make"]()

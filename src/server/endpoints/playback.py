@@ -282,6 +282,9 @@ async def takeover(body: TakeoverBody):
             ErrorCode.invalid_request, "clientId 不能为空", entity_id="playback"
         )
     session.claim_client(client_id, takeover=True)
+    # 新活动客户端要广播出去：旧标签页收到后停止本地音频并切到观察态，
+    # 否则两个标签页会同时出声（P4-07 完成条件「两个标签页不重复出声」）。
+    session.broadcast_state()
     return session.snapshot().to_dict()
 
 

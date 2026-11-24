@@ -192,3 +192,31 @@ def test_view_reads_only_the_requested_chapter(seeded):
     with mock.patch.object(AnalysisRepository, "get_revision_chapter", spy):
         ReaderService(ctx["deps"]).build_chapter_view(ctx["book_id"], 2)
     assert seen == [2]
+
+def test_revision_text_is_read_once_per_revision(seeded):
+    """单章视图不重复读整本规范文本（P4 性能）：同一修订第二次命中进程内缓存。
+
+    没有缓存时每次章节查询都要把整本规范文本读进内存（11.1M 字小说实测 66 ms，
+    占单章视图 81 ms 的八成）。缓存按 (库, 修订) 键存，修订内容不可变。
+    """
+    from server.reader_service import ReaderService, clear_revision_text_cache
+    from storage.repository import AnalysisRepository
+
+    ctx = seeded
+    _sync_canonical(ctx)
+    clear_revision_text_cache()
+    original = AnalysisRepository.get_revision_text
+    calls: list[str] = []
+
+    def spy(self, revision_id):
+        calls.append(revision_id)
+        return original(self, revision_id)
+
+    try:
+        with mock.patch.object(AnalysisRepository, "get_revision_text", spy):
+            first = ReaderService(ctx['deps']).build_chapter_view(ctx['book_id'], 0)
+            second = ReaderService(ctx['deps']).build_chapter_view(ctx['book_id'], 1)
+    finally:
+        clear_revision_text_cache()
+    assert len(calls) == 1, "同一修订只应查库一次"
+    assert first["paragraphs"] and second["paragraphs"]

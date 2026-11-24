@@ -7,9 +7,12 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
 
 
 class BookNotFoundError(LookupError):
@@ -124,6 +127,10 @@ class BookService:
             # 登记失败时不能把刚写的文件留在 books/ 里当孤儿
             self._remove_quietly(dest)
             raise BookConflictError("书籍已存在")
+        # P4 性能：导入即登记规范读侧修订。没有它，读侧每次章节查询都会重新
+        # 打开并解析整本 TXT（实测 11.1M 字 / 21.8 MB 小说约 4.0 s 一次），
+        # 登记后单章视图 ~0.08 s。失败只降级为旧修订读取，不回滚已导入的书。
+        self._register_reading_revision(book_id, text)
         return self.get_book(book_id)
 
     def delete_book(self, book_id: str) -> dict:
@@ -193,6 +200,28 @@ class BookService:
         }
 
     # ── 内部 ──────────────────────────────────────────────────────
+    def _register_reading_revision(self, book_id: str, text: str) -> None:
+        """登记规范读侧修订（纯读侧优化，失败不影响导入结果）。
+
+        规范修订的文本/结构只依赖原文内容与解析器版本，重复登记是幂等的；
+        这里直接用导入时已解码的 text，不再从磁盘读第二遍。
+        """
+        repo = self._open_repo()
+        try:
+            if repo is None:
+                raise RuntimeError("分析库不可用")
+            from text_processor import canonical
+
+            repo.sync_canonical_revision(book_id, canonical.parse(text))
+        except Exception:  # noqa: BLE001 - 读侧优化失败不能回滚用户的书
+            logger.warning(
+                "规范读侧修订登记失败，书籍 %s 将按旧修订读取（每次打开会重解析全文）",
+                book_id,
+                exc_info=True,
+            )
+        finally:
+            self._close_repo(repo)
+
     def _open_repo(self):
         try:
             from storage.repository import AnalysisRepository

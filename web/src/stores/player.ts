@@ -86,6 +86,11 @@ const emptySnapshot = (): PlaybackSnapshot => ({
   error: null,
 })
 
+/** 本标签页只是观察者：另一标签页持有播放控制权（空 activeClientId = 过渡期旧客户端）。 */
+function isObserver(snapshot: PlaybackSnapshot): boolean {
+  return !!snapshot.activeClientId && snapshot.activeClientId !== getClientId()
+}
+
 function identityOf(event: EventPayloadMap['play']): PlayIdentity {
   return {
     sessionId: event.sessionId,
@@ -103,6 +108,25 @@ const PLAYBACK_APPLIERS: {
   state_changed: (t, d) => {
     t.snapshot.playing = d.playing
     t.snapshot.paused = d.paused
+    // 接管广播（P4 复核）：活动客户端换人后，旧标签页必须立刻让出声音，
+    // 否则两个标签页会同时出声。
+    if (typeof d.activeClientId === 'string') {
+      t.snapshot.activeClientId = d.activeClientId
+    }
+    if (isObserver(t.snapshot)) {
+      t.pending = null
+      t.lastPlay = null
+      t.blocked = false
+      t.bufferingIndex = null
+      if (!d.playing) {
+        // 停播后不留旧高亮（观察端只显示状态，不驱动声音）。
+        t.currentParaIndex = null
+        t.currentStart = null
+        t.currentEnd = null
+      }
+      t.ensureEngine().stop()
+      return
+    }
     if (!d.playing) {
       t.bufferingIndex = null
       t.currentParaIndex = null
@@ -126,12 +150,18 @@ const PLAYBACK_APPLIERS: {
     t.snapshot.totalChunks = d.total
   },
   play: (t, d) => {
-    const identity = identityOf(d)
-    t.pending = identity
-    t.lastPlay = { identity, url: d.url, rate: d.rate }
     t.snapshot.playing = true
     t.snapshot.paused = false
     t.blocked = false
+    if (isObserver(t.snapshot)) {
+      // 观察端不认领指令、不起播：声音由活动标签页负责。
+      t.pending = null
+      t.lastPlay = null
+      return
+    }
+    const identity = identityOf(d)
+    t.pending = identity
+    t.lastPlay = { identity, url: d.url, rate: d.rate }
     const engine = t.ensureEngine()
     // 快照恢复已经按同一请求起播：不要因为 SSE 的 play 事件重复从头播放。
     if (engine.currentIdentity?.playRequestId === identity.playRequestId) return
@@ -291,6 +321,14 @@ export const usePlayerStore = defineStore('player', {
     syncEngine(): void {
       const engine = this.ensureEngine()
       const snapshot = this.snapshot
+      if (isObserver(snapshot)) {
+        // 刷新/重连落在观察端：只对齐显示，不抢声音。
+        engine.stop()
+        this.pending = null
+        this.lastPlay = null
+        this.blocked = false
+        return
+      }
       if (!snapshot.loaded || !snapshot.playing) {
         engine.stop()
         this.blocked = false

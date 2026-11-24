@@ -762,7 +762,21 @@ class PlaybackSession:
         )
 
     def _emit_state(self) -> None:
-        self._emit("state_changed", {"playing": self.is_playing, "paused": self.is_paused})
+        self._emit(
+            "state_changed",
+            {
+                "playing": self.is_playing,
+                "paused": self.is_paused,
+                # P4 复核：接管后旧标签页必须知道控制权已换人，否则它本地
+                # 音频会继续出声（服务端无法直接命令浏览器停播）。
+                "activeClientId": self.active_client_id,
+            },
+        )
+
+    def broadcast_state(self) -> None:
+        """公开的状态广播：接管后用它把新的活动客户端告诉所有标签页。"""
+        with self._lock:
+            self._emit_state()
 
     def _emit_chunk_changed(self, chunk: SessionChunk) -> None:
         self._emit(

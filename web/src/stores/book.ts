@@ -10,6 +10,13 @@ import type {
   MappingPendingItem,
 } from '../api/types'
 
+/**
+ * 章节请求去重与排序。模块级是因为一个页面只应有一个书籍 store；切书/重置时
+ * 递增序号，迟到的旧请求既不能覆盖新章节，也不能串到另一本书上。
+ */
+let chapterSeq = 0
+let inflightChapter: { key: string; promise: Promise<ChapterView> } | null = null
+
 interface BookState {
   books: Book[]
   loading: boolean
@@ -69,6 +76,8 @@ export const useBookStore = defineStore('book', {
     },
 
     resetCurrent(): void {
+      chapterSeq += 1
+      inflightChapter = null
       this.currentBookId = null
       this.chapters = null
       this.view = null
@@ -80,33 +89,63 @@ export const useBookStore = defineStore('book', {
 
     async openBook(bookId: string): Promise<void> {
       this.currentBookId = bookId
-      this.chapters = await apiGet<ChapterListResponse>(
+      chapterSeq += 1
+      inflightChapter = null
+      const chapters = await apiGet<ChapterListResponse>(
         `/books/${bookId}/chapters`,
       )
-      await this.selectChapter(this.chapters.chapterIndex, true)
-      await this.loadCharacters(bookId)
+      // 快速切书时，迟到的章节列表不能覆盖当前书。
+      if (this.currentBookId !== bookId) return
+      this.chapters = chapters
+      await Promise.all([
+        this.selectChapter(chapters.chapterIndex, true),
+        this.loadCharacters(bookId),
+      ])
     },
 
     async selectChapter(
       chapterIndex: number,
       reloadEvenIfSame = false,
     ): Promise<ChapterView> {
-      if (!this.currentBookId) throw new Error('未打开书籍')
-      if (!reloadEvenIfSame && this.viewChapterIndex === chapterIndex && this.view) {
+      const bookId = this.currentBookId
+      if (!bookId) throw new Error('未打开书籍')
+      // 只有「当前视图确实就是这一章」才算已加载；只看 viewChapterIndex 会把
+      // 上一章的旧视图当成这一章的结果返回（索引在请求发出时就已经更新了）。
+      if (!reloadEvenIfSame && this.view?.chapterIndex === chapterIndex) {
         return this.view
       }
+      // 续章时 App（chapters_changed）与阅读页（跟随播放快照）会同时要同一章：
+      // 合并成一次请求，避免同一章发两遍。
+      const key = `${bookId}:${chapterIndex}:${reloadEvenIfSame ? 'reload' : 'view'}`
+      if (inflightChapter && inflightChapter.key === key) {
+        return inflightChapter.promise
+      }
       this.viewChapterIndex = chapterIndex
-      this.view = await apiGet<ChapterView>(
-        `/books/${this.currentBookId}/chapters/${chapterIndex}`,
+      const seq = ++chapterSeq
+      const promise = apiGet<ChapterView>(
+        `/books/${bookId}/chapters/${chapterIndex}`,
       )
-      return this.view
+        .then((view) => {
+          // 只有最新请求、且仍是同一本书时才落地（快速切章/切书不串台）。
+          if (seq === chapterSeq && this.currentBookId === bookId) {
+            this.view = view
+            this.viewChapterIndex = chapterIndex
+          }
+          return view
+        })
+        .finally(() => {
+          if (inflightChapter && inflightChapter.key === key) inflightChapter = null
+        })
+      inflightChapter = { key, promise }
+      return promise
     },
 
     async loadCharacters(bookId?: string): Promise<Character[]> {
       const target = bookId ?? this.currentBookId
       if (!target) return []
-      this.characters = await apiGet<Character[]>(`/books/${target}/characters`)
-      return this.characters
+      const characters = await apiGet<Character[]>(`/books/${target}/characters`)
+      if (this.currentBookId === target) this.characters = characters
+      return characters
     },
 
     /** 迁移待确认记录（P4-06）：不隐藏、可定位。 */

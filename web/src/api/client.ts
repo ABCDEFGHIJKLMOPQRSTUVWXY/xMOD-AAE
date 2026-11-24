@@ -24,16 +24,25 @@ export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) ?? ''
 }
 
-/** 标签页标识（P3-06 单活动标签页）：首次访问生成并持久化。 */
+/**
+ * 标签页标识（P3-06/P4-07 单活动标签页）：按**标签页**隔离，首次访问生成。
+ *
+ * 必须用 sessionStorage：localStorage 会被同一浏览器的所有标签页共享，
+ * 服务端就把两个标签页当成同一个客户端——两个标签页会同时出声，而且永远
+ * 不会出现「另一标签页正在控制播放 / 接管播放」。sessionStorage 按标签页
+ * 隔离，同时能跨刷新保留，所以刷新后仍持有播放控制权。
+ */
 export function getClientId(): string {
-  let id = localStorage.getItem(CLIENT_KEY)
+  let id = sessionStorage.getItem(CLIENT_KEY)
   if (!id) {
     const bytes = new Uint8Array(8)
     crypto.getRandomValues(bytes)
     id = Array.from(bytes)
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('')
-    localStorage.setItem(CLIENT_KEY, id)
+    sessionStorage.setItem(CLIENT_KEY, id)
+    // 旧版本把它写在 localStorage 里：留着只会让后续判断误以为“同一客户端”。
+    localStorage.removeItem(CLIENT_KEY)
   }
   return id
 }
