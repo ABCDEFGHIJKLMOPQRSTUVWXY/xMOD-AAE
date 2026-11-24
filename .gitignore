@@ -2,6 +2,8 @@ __pycache__/
 *.pyc
 *.pyo
 .venv/
+# P4 冒烟/浏览器回归的隔离数据目录（scripts/p4/smoke_server.py）
+.tmp-p4-smoke/
 *.egg-info/
 dist/
 build/

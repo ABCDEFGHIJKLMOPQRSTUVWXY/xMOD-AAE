@@ -27,6 +27,9 @@ class Book(BaseModel):
     revisionKind: str
     #: 原 TXT 是否还在（规范修订的书不依赖原文，但状态仍要可见）。
     sourceMissing: bool
+    #: 该书最近一次分析任务的阶段（P4-03 书架用）：null = 从未分析。
+    #: 取值：queued/running/cancelling/completed/partial/failed/cancelled/interrupted。
+    analysisState: str | None = None
 
 
 class ChapterListItem(BaseModel):

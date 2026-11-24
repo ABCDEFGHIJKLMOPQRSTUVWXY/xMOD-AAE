@@ -18,9 +18,16 @@ export interface EventSourceHandle {
 
 const EVENT_URL = '/api/events'
 
+export interface EventStreamCallbacks {
+  /** 连接建立（含自动重连成功）。 */
+  onOpen?: () => void
+  /** 连接断开（浏览器会自动重连；调用方据此降级轮询）。 */
+  onError?: (event: Event) => void
+}
+
 export function openEventStream(
   handlers: EventHandlers,
-  onOpen?: () => void,
+  callbacks: EventStreamCallbacks = {},
 ): EventSourceHandle {
   const url = new URL(EVENT_URL, window.location.origin)
   url.searchParams.set('token', getToken())
@@ -41,7 +48,8 @@ export function openEventStream(
       ;(handler as (value: unknown) => void)(data)
     })
   }
-  es.onopen = () => onOpen?.()
+  es.onopen = () => callbacks.onOpen?.()
+  es.onerror = (event: Event) => callbacks.onError?.(event)
   return { source: es, close: () => es.close() }
 }
 

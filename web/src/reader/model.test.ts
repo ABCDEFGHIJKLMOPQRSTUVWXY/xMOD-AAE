@@ -153,3 +153,27 @@ describe('BMP 外字符的 run 切分（P2-01）', () => {
     expect(speakerAt(paragraph, 4)).toBe('张三')
   })
 })
+
+// P4-01 追加：CRLF 与代理对的往返换算（服务端规范文本已把 CRLF 归一为 \n，
+// 但 legacy 段落仍可能带原始换行；这里固定「码点=字符数」的换算不因换行漂移）。
+describe('CRLF 与代理对往返换算（P4-01）', () => {
+  it('counts CRLF as two code points and keeps slices aligned', () => {
+    const text = '甲\r\n乙'
+    expect(codePointLength(text)).toBe(4)
+    expect(codePointToUtf16(text, 3)).toBe(3)
+    expect(codePointToUtf16(text, 4)).toBe(4)
+    expect(codePointSlice(text, 0, 4)).toBe(text)
+    expect(utf16ToCodePoint(text, 3)).toBe(3)
+  })
+
+  it('round-trips offsets for surrogates mixed with CRLF', () => {
+    const text = '🎉\r\n汉'
+    expect(codePointLength(text)).toBe(4)
+    const offsets = codePointOffsets(text)
+    expect(offsets).toEqual([0, 2, 3, 4, 5])
+    for (let cp = 0; cp < offsets.length; cp++) {
+      expect(utf16ToCodePoint(text, codePointToUtf16(text, cp))).toBe(cp)
+    }
+    expect(codePointSlice(text, 1, 3)).toBe('\r\n')
+  })
+})

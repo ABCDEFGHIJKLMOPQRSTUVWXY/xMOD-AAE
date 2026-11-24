@@ -1,60 +1,120 @@
 <script setup lang="ts">
-// 书架页：书籍列表 + 导入 + 返回入口。
-import { computed, onMounted, ref } from 'vue'
+// 书架页（P4-03）：列表 + 导入 + 删除 + 阅读/分析状态。
+//
+// 状态口径：
+// - revisionKind 区分「规范修订（按章读取）」与「旧修订」（旧结果兜底）；
+// - analysisState 区分「未分析」「分析中」「分析失败」「部分完成」；
+// - sourceMissing 明示原 TXT 丢失（规范修订仍可读，但不该静默）；
+// - 删除冲突（409：该书正在分析）按 warning 呈现，不假装成功。
+import { onMounted, ref } from 'vue'
+import { useAsyncData } from '../app/async'
+import { bookAnalysisLabel, bookAnalysisTone } from '../app/analysisPhases'
+import { describeError } from '../app/errors'
+import type { Book } from '../api/types'
+import StateView from './StateView.vue'
 import { useBookStore } from '../stores/book'
 import { usePlayerStore } from '../stores/player'
+import { useUiStore } from '../stores/ui'
 
 const emit = defineEmits<{ (e: 'open', bookId: string): void }>()
 
 const bookStore = useBookStore()
 const player = usePlayerStore()
+const ui = useUiStore()
+
 const fileInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
-const message = ref('')
+const deletingId = ref<string | null>(null)
 
-const list = computed(() => bookStore.books)
+const books = useAsyncData<Book[]>(
+  async () => {
+    await bookStore.loadBooks(true)
+    return bookStore.books
+  },
+  { isEmpty: (rows) => rows.length === 0 },
+)
 
 onMounted(() => {
-  void bookStore.loadBooks(true)
+  void books.load()
 })
 
-function pickFile() {
+function pickFile(): void {
   fileInput.value?.click()
 }
 
-async function onFileChange(e: Event) {
-  const input = e.target as HTMLInputElement
+async function onFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  if (!/\.txt$/i.test(file.name)) {
+    ui.notify('warning', '仅支持 .txt 文本文件')
+    return
+  }
+  if (file.size === 0) {
+    ui.notify('warning', '文件为空，无法导入')
+    return
+  }
+  const title = file.name.replace(/\.txt$/i, '')
+  if (bookStore.books.some((book) => book.title === title)) {
+    const proceed = window.confirm(
+      `书架中已有同名书籍《${title}》。仍要导入一份新的副本吗？`,
+    )
+    if (!proceed) return
+  }
   importing.value = true
-  message.value = ''
   try {
     const book = await bookStore.importBook(file)
-    message.value = `已导入：${book.title}`
-  } catch (err) {
-    message.value = err instanceof Error ? err.message : '导入失败'
+    ui.notify('success', `已导入《${book.title}》`)
+    await books.load()
+  } catch (error) {
+    const info = describeError(error)
+    // 编码/空文件等属于请求不合法：直接告诉用户原因，不弹「内部错误」。
+    if (info.kind === 'invalid') ui.notify('warning', info.message)
+    else ui.reportError(error, '导入失败')
   } finally {
     importing.value = false
   }
 }
 
-async function openBook(bookId: string) {
-  await bookStore.openBook(bookId)
-  if (bookStore.currentBookId === bookId) emit('open', bookId)
+async function removeBook(book: Book): Promise<void> {
+  const proceed = window.confirm(
+    `删除《${book.title}》？书籍文件与阅读记录会被删除；正在分析的书需要先取消分析。`,
+  )
+  if (!proceed) return
+  deletingId.value = book.id
+  try {
+    await bookStore.removeBook(book.id)
+    if (player.snapshot.bookId === book.id) await player.stop()
+    ui.notify('success', `已删除《${book.title}》`)
+    await books.load()
+  } catch (error) {
+    const info = describeError(error)
+    if (info.kind === 'conflict') ui.notify('warning', info.message)
+    else ui.reportError(error, '删除失败')
+  } finally {
+    deletingId.value = null
+  }
 }
 
-async function removeBook(bookId: string) {
-  await bookStore.removeBook(bookId)
-  await player.stop().catch(() => undefined)
+function positionLabel(book: Book): string {
+  return `第 ${book.chapterIndex + 1} 章`
+}
+
+function fileName(path: string): string {
+  const parts = path.split(/[\\/]/)
+  return parts[parts.length - 1] || path
 }
 </script>
 
 <template>
   <div class="bookshelf">
-    <header>
-      <h1>xMOD-AAE 有声书阅读器</h1>
-      <button class="import" :disabled="importing" @click="pickFile">
+    <header class="page-header">
+      <div>
+        <h1>书架</h1>
+        <p class="subtitle">导入 TXT 后可阅读、分析与播放；编码与空文件错误会直接提示。</p>
+      </div>
+      <button class="primary" type="button" :disabled="importing" @click="pickFile">
         {{ importing ? '导入中…' : '导入书籍…' }}
       </button>
       <input
@@ -65,81 +125,158 @@ async function removeBook(bookId: string) {
         @change="onFileChange"
       />
     </header>
-    <p v-if="message" class="message">{{ message }}</p>
-    <div class="grid">
-      <div v-for="book in list" :key="book.id" class="card" @click="openBook(book.id)">
-        <div class="title">{{ book.title }}</div>
-        <div class="meta">
-          第 {{ book.chapterIndex + 1 }} 章 ·
-          {{ book.filepath.split(/[\\/]/).pop() }}
+
+    <StateView
+      v-if="books.snapshot.value.phase !== 'ready'"
+      :phase="books.snapshot.value.phase"
+      :error="books.snapshot.value.error"
+      loading-text="正在读取书架…"
+      empty-text="书架为空 — 点击「导入书籍…」开始"
+      @retry="books.load"
+    />
+
+    <div v-else class="grid">
+      <article
+        v-for="book in books.snapshot.value.data"
+        :key="book.id"
+        class="card"
+        @click="emit('open', book.id)"
+      >
+        <div class="card-head">
+          <span class="title">{{ book.title }}</span>
+          <button
+            class="delete"
+            type="button"
+            :disabled="deletingId === book.id"
+            title="删除书籍"
+            @click.stop="removeBook(book)"
+          >
+            {{ deletingId === book.id ? '删除中…' : '删除' }}
+          </button>
         </div>
-        <button class="delete" title="删除书籍" @click.stop="removeBook(book.id)">
-          删除
-        </button>
-      </div>
-      <div v-if="!bookStore.loading && list.length === 0" class="empty">
-        书架为空 — 点击「导入书籍…」开始
-      </div>
+        <div class="meta">
+          {{ positionLabel(book) }} · {{ fileName(book.filepath) }}
+        </div>
+        <div class="chips">
+          <span class="chip revision">
+            {{ book.revisionKind === 'canonical' ? '规范修订' : '旧修订' }}
+          </span>
+          <span class="chip analysis" :class="bookAnalysisTone(book.analysisState)">
+            {{ bookAnalysisLabel(book.analysisState) }}
+          </span>
+          <span v-if="book.sourceMissing" class="chip missing" title="原 TXT 已不在磁盘上">
+            原文件缺失
+          </span>
+        </div>
+      </article>
     </div>
   </div>
 </template>
 
 <style scoped>
 .bookshelf {
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 24px;
+  padding: 20px 24px 60px;
 }
-header {
+.page-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 16px;
 }
 h1 {
   font-size: 20px;
+  margin: 0 0 4px;
+}
+.subtitle {
   margin: 0;
+  font-size: 12px;
+  color: #888;
+}
+.primary {
+  font-weight: 600;
+  padding: 6px 16px;
+  cursor: pointer;
+  flex: none;
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 14px;
-  margin-top: 20px;
+  margin-top: 18px;
 }
 .card {
-  border: 1px solid rgba(128, 128, 128, 0.35);
+  border: 1px solid rgba(128, 128, 128, 0.3);
   border-radius: 8px;
   padding: 12px;
   cursor: pointer;
-  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .card:hover {
   border-color: #18a058;
 }
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
 .title {
   font-size: 15px;
   font-weight: 600;
-  margin-bottom: 6px;
+  word-break: break-word;
+}
+.delete {
+  flex: none;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
 }
 .meta {
   font-size: 12px;
   color: #888;
+  word-break: break-all;
 }
-.delete {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  font-size: 12px;
-  padding: 2px 6px;
-  cursor: pointer;
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.empty {
-  grid-column: 1 / -1;
-  color: #999;
-  text-align: center;
-  padding: 40px 0;
+.chip {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: rgba(128, 128, 128, 0.14);
+  color: #666;
 }
-.message {
+.chip.revision {
+  background: rgba(32, 128, 240, 0.12);
+  color: #2080f0;
+}
+.chip.analysis.info {
+  color: #2080f0;
+  background: rgba(32, 128, 240, 0.12);
+}
+.chip.analysis.success {
   color: #18a058;
-  font-size: 13px;
+  background: rgba(24, 160, 88, 0.14);
+}
+.chip.analysis.warning {
+  color: #a86a10;
+  background: rgba(208, 140, 48, 0.18);
+}
+.chip.analysis.error {
+  color: #d03050;
+  background: rgba(208, 48, 80, 0.14);
+}
+.chip.analysis.none {
+  color: #888;
+}
+.chip.missing {
+  color: #d03050;
+  background: rgba(208, 48, 80, 0.12);
 }
 </style>

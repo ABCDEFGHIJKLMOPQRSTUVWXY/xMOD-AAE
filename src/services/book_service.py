@@ -92,6 +92,18 @@ class BookService:
         if not raw:
             raise BookImportError("空文件")
 
+        # P4-03：导入时就验证编码与有效文本，避免坏文件到第一次阅读才暴露。
+        try:
+            from text_processor.encoding import decode_bytes
+
+            text = decode_bytes(raw)
+        except UnicodeDecodeError as exc:
+            raise BookImportError(
+                "无法识别文本编码：支持 UTF-8 / GBK / UTF-16 / GB18030"
+            ) from exc
+        if not text.strip():
+            raise BookImportError("文件内容为空")
+
         books_dir = (self._books_dir or _default_books_dir)()
         book_id = str(uuid.uuid4())
         title = os.path.splitext(name)[0]
@@ -155,6 +167,17 @@ class BookService:
                 revision_id = revision.get("revision_id") or revision_id
                 revision_kind = revision.get("revision_kind") or revision_kind
 
+        # P4-03：最近一次分析任务的阶段。null 表示从未分析，
+        # 不能把「未分析」和「分析失败」混成同一种展示。
+        analysis_state: str | None = None
+        if repo is not None:
+            try:
+                job = repo.get_latest_job(row["id"])
+            except Exception:  # noqa: BLE001 - 任务表查询失败不该让列表 500
+                job = None
+            if job:
+                analysis_state = job.get("state")
+
         filepath = row["filepath"]
         return {
             "id": row["id"],
@@ -166,6 +189,7 @@ class BookService:
             "revisionId": revision_id,
             "revisionKind": revision_kind,
             "sourceMissing": not os.path.exists(filepath),
+            "analysisState": analysis_state,
         }
 
     # ── 内部 ──────────────────────────────────────────────────────

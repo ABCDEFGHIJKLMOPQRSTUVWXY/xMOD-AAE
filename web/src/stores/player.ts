@@ -5,10 +5,13 @@
 // 每个事件的 data 类型来自契约产物 EventPayloadMap（后端 events.py 定义），
 // 因此这里不再有 PlaybackEvent 这种「任意字段袋子」，也不需要把事件载荷断言掉类型。
 import { defineStore } from 'pinia'
-import { apiGet, apiPost } from '../api/client'
+import { describeError } from '../app/errors'
+import { asVersioned } from '../app/events'
+import { apiGet, apiPost, getClientId } from '../api/client'
 import { fetchPlaybackSnapshot } from '../api/sse'
 import type { AckResult, EventPayloadMap, PlaybackSnapshot } from '../api/types'
 import { AudioEngine } from '../audio/engine'
+import { useUiStore } from './ui'
 
 /** 本 store 消费的播放事件子集（其余事件由其他 store/组件处理）。 */
 export type PlaybackEventName =
@@ -17,10 +20,12 @@ export type PlaybackEventName =
   | 'progress_updated'
   | 'play'
   | 'buffering'
+  | 'ready'
   | 'pause'
   | 'resume'
   | 'stop'
   | 'playback_finished'
+  | 'chapter_finished'
   | 'playback_error'
 
 /** 一次起播的待确认指令（P3-06）：ACK 带回去，服务端按票据校验。 */
@@ -123,6 +128,9 @@ const PLAYBACK_APPLIERS: {
   buffering: (t, d) => {
     t.bufferingIndex = d.index
   },
+  ready: (t) => {
+    t.bufferingIndex = null
+  },
   pause: (t) => {
     t.snapshot.playing = true
     t.snapshot.paused = true
@@ -147,6 +155,9 @@ const PLAYBACK_APPLIERS: {
     t.bufferingIndex = null
     t.pending = null
     t.ensureEngine().stop()
+  },
+  chapter_finished: () => {
+    // 服务端已自动装载下一章；客户端跟随刷新由 book store 处理。
   },
   playback_error: (t, d) => {
     t.snapshot.playing = false
@@ -173,6 +184,15 @@ export const usePlayerStore = defineStore('player', {
     paused: (s) => s.snapshot.paused,
     loaded: (s) => s.snapshot.loaded,
     activeChunkIndex: (s) => s.snapshot.chunkIndex,
+    /** 本标签页是否持有播放控制权（空 activeClientId = 过渡期旧客户端）。 */
+    isActiveClient: (s) =>
+      !s.snapshot.activeClientId ||
+      s.snapshot.activeClientId === getClientId(),
+    /** 另一标签页在控制播放：本页只观察，控制按钮需先接管。 */
+    observing: (s) =>
+      s.snapshot.loaded &&
+      !!s.snapshot.activeClientId &&
+      s.snapshot.activeClientId !== getClientId(),
   },
 
   actions: {
@@ -218,6 +238,16 @@ export const usePlayerStore = defineStore('player', {
       event: K,
       data: EventPayloadMap[K],
     ): void {
+      // 带信封的事件推进本地版本水位：后续同/低版本事件会被路由层丢弃。
+      const envelope = asVersioned(data)
+      if (envelope) {
+        this.snapshot.generation = Math.max(
+          this.snapshot.generation,
+          envelope.generation,
+        )
+        this.snapshot.version = Math.max(this.snapshot.version, envelope.version)
+        if (!this.snapshot.sessionId) this.snapshot.sessionId = envelope.sessionId
+      }
       const applier = PLAYBACK_APPLIERS[event] as (
         target: PlayerTarget,
         payload: EventPayloadMap[K],
@@ -225,49 +255,107 @@ export const usePlayerStore = defineStore('player', {
       applier(this, data)
     },
 
+    /** 命令失败统一反馈：冲突提示接管，其余弹通知；不吞掉服务端 message。 */
+    reportCommandError(error: unknown): void {
+      const ui = useUiStore()
+      const info = describeError(error)
+      if (info.code === 'conflict') {
+        ui.notify('warning', '另一标签页正在控制播放；如需继续，请点击「接管播放」。')
+        return
+      }
+      ui.reportError(error, '播放控制失败')
+    },
+
+    /** 显式接管播放控制权（P3-06 takeover）：旧标签页代次立即失效。 */
+    async takeover(): Promise<void> {
+      try {
+        await apiPost('/playback/takeover', { clientId: getClientId() })
+        await this.refreshState()
+        useUiStore().notify('success', '已接管播放控制权')
+      } catch (error) {
+        this.reportCommandError(error)
+      }
+    },
+
     async load(bookId: string, chapterIndex: number): Promise<void> {
-      await apiPost('/playback/load', { bookId, chapterIndex })
-      await this.refreshState()
+      try {
+        await apiPost('/playback/load', { bookId, chapterIndex })
+        await this.refreshState()
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async play(bookId?: string, chapterIndex?: number): Promise<void> {
       const body: { bookId?: string; chapterIndex?: number } = {}
       if (bookId) body.bookId = bookId
       if (chapterIndex !== undefined) body.chapterIndex = chapterIndex
-      await apiPost('/playback/play', body)
-      await this.refreshState()
+      try {
+        await apiPost('/playback/play', body)
+        await this.refreshState()
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async pause(): Promise<void> {
-      await apiPost('/playback/pause')
+      try {
+        await apiPost('/playback/pause')
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async stop(): Promise<void> {
-      await apiPost('/playback/stop')
-      await this.refreshState()
+      try {
+        await apiPost('/playback/stop')
+        await this.refreshState()
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async next(): Promise<void> {
-      await apiPost('/playback/next')
+      try {
+        await apiPost('/playback/next')
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async prev(): Promise<void> {
-      await apiPost('/playback/prev')
+      try {
+        await apiPost('/playback/prev')
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async seek(index: number): Promise<void> {
-      await apiPost('/playback/seek', { index })
+      try {
+        await apiPost('/playback/seek', { index })
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async setSpeed(speed: number): Promise<void> {
       this.snapshot.speed = speed
-      await apiPost('/playback/speed', { speed })
+      try {
+        await apiPost('/playback/speed', { speed })
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     async setVolume(volume: number): Promise<void> {
       this.snapshot.volume = volume
       this.ensureEngine().setVolume(volume)
-      await apiPost('/playback/volume', { volume })
+      try {
+        await apiPost('/playback/volume', { volume })
+      } catch (error) {
+        this.reportCommandError(error)
+      }
     },
 
     // ── 客户端 ack（HTMLAudio 引擎回注；带票据即严格校验）────────

@@ -650,6 +650,18 @@
     "Book": {
       "description": "书架条目（books 行 → API 形状，position 拆成 chapterIndex/chunkIndex）。",
       "properties": {
+        "analysisState": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Analysisstate"
+        },
         "chapterIndex": {
           "title": "Chapterindex",
           "type": "integer"

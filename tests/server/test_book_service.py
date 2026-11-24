@@ -78,8 +78,31 @@ def test_dto_exposes_reading_revision(ctx):
     assert book["sourceMissing"] is False
     assert set(book) == {
         "id", "title", "filepath", "chapterIndex", "chunkIndex", "createdAt",
-        "revisionId", "revisionKind", "sourceMissing",
+        "revisionId", "revisionKind", "sourceMissing", "analysisState",
     }
+    # 未分析 ≠ 分析失败：没有任务时必须是 null（P4-03）。
+    assert book["analysisState"] is None
+
+
+def test_analysis_state_reflects_latest_job(ctx):
+    """书架状态取自该书最近一次分析任务；失败也不与「未分析」混淆。"""
+    from storage.repository import AnalysisRepository
+
+    repo = AnalysisRepository(ctx["store"].db_path)
+    try:
+        identity = repo.ensure_book_identity(BOOK_ID)
+        repo.create_job(
+            "job-p4-03",
+            BOOK_ID,
+            identity["revision_id"],
+            identity["chunk_plan_id"],
+            kind="full",
+        )
+        repo.update_job_state("job-p4-03", "running")
+    finally:
+        repo.close()
+
+    assert ctx["make"]().get_book(BOOK_ID)["analysisState"] == "running"
 
 
 def test_missing_source_file_is_reported(ctx):
@@ -115,6 +138,23 @@ def test_import_txt_returns_dto(ctx):
         service.import_txt("x.pdf", b"data")
     with pytest.raises(BookImportError):
         service.import_txt("x.txt", b"")
+
+
+def test_import_accepts_gbk_and_rejects_undecodable(ctx):
+    """GBK 正文可导入；无法解码的二进制在写入前就报 400（不是等到阅读时 500）。"""
+    service = ctx["make"]()
+    gbk = service.import_txt("GBK 书.txt", "第一章 风起\n\n正文内容".encode("gbk"))
+    assert gbk["title"] == "GBK 书"
+    assert os.path.exists(gbk["filepath"])
+
+    before = len(service.list_books())
+    with pytest.raises(BookImportError) as excinfo:
+        service.import_txt("坏文件.txt", b"\x00\xd8\x00\xd8")
+    assert "编码" in str(excinfo.value)
+    assert len(service.list_books()) == before, "拒绝导入时不得留下登记"
+
+    with pytest.raises(BookImportError):
+        service.import_txt("空白.txt", "  \n\n  ".encode("utf-8"))
 
 
 def test_import_txt_cleans_file_when_registration_fails(ctx, monkeypatch):

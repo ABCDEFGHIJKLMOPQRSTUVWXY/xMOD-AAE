@@ -322,37 +322,43 @@ M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事�
 
 页面可在 P3-01 的相应契约冻结后先用 fixture 开发。下列依赖表示最终验收依赖，不限制已独立定义的页面布局、表单和状态展示先行。
 
+进度（2026-11-24）：P4-01—P4-04 完成；P4-05—P4-08 待开始。前端验证基线：Vitest 12 个文件 82 条、`vue-tsc -b` 与 `vite build` 通过；浏览器冒烟脚本已就绪但未执行（缺 Playwright 内核），按契约 §10 记为未执行。
+
 ### P4-01 建立页面入口、类型客户端与状态反馈
 
-- 状态：待开始；主责：前端；规模：M；依赖：P3-01。
+- 状态：完成（2026-11-24，交付 `web/src/App.vue`、`web/src/app/`（errors/async/navigation/events/settingsForm/analysisPhases）、`web/src/stores/ui.ts`、`web/src/components/{AppNav,NoticeList,StateView}.vue`、35 条 Vitest 用例、`web/playwright.config.ts` 与 `web/e2e/smoke.spec.ts`；浏览器冒烟脚本按契约 §10 写好，真实执行留 P4-08，当前记为未执行）；主责：前端；规模：M；依赖：P3-01。
 - 范围：`App.vue`、`api/`、Pinia、通知组件和页面导航。
 - 实施：提供书架/阅读/设置/任务入口；统一加载/空/错误/离线状态；HTTP 错误映射；按实体/版本分发 SSE；重连拉快照，断线才降级轮询。
 - 交付：页面框架、共享客户端、状态 fixtures 和 Vitest 测试。
 - 完成条件：未知/旧事件不破坏 store；不持续同时 SSE 和轮询刷新；错误不会静默；必要关键路径移除 `as never`。
+- 落地事实：App 只有一条 EventSource；`app/events.ts` 按 generation/version 丢弃陈旧播放事件、按 bookId 过滤书籍事件、按 jobId 丢弃旧任务终态，未知事件不触碰 store；轮询只在 SSE 断开时启用（`analysis.fallbackToPolling`），重连立即停止并拉 `/api/playback/state` 快照；`api/client.ts` 把 fetch 失败归一为 `code=network`，`app/errors.ts` 按契约 §7 给出标题与 retryable，StateView 只对可重试错误显示「重试」；导航走 hash（`#/shelf|tasks|settings|reader/<bookId>`），刷新落回同一页。emoji/CRLF 往返用例并入 `web/src/reader/model.test.ts`（19 条）。
 
 ### P4-02 完成首次配置与设置页
 
-- 状态：待开始；主责：前端；规模：M；依赖：P4-01、P3-05。
+- 状态：完成（2026-11-24，交付 `web/src/views/SettingsPage.vue`、`web/src/app/settingsForm.ts`、`web/src/stores/settings.ts`，`SettingsPage.test.ts` 4 条 + `settingsForm.test.ts` 6 条）；主责：前端；规模：M；依赖：P4-01、P3-05。
 - 范围：新设置页面、`stores/settings.ts`、驱动/音色选择组件。
 - 实施：LLM 模式、端点/模型、连接测试；密钥保留/清除；TTS/旁白/MiMo 描述、默认播放参数、缓存和可选 ffmpeg 路径；只提交变化字段。
 - 交付：首次运行引导、设置 UI 与接口测试。
 - 完成条件：空数据目录仅靠 Web 完成配置；保存后清除表单明文密钥、不长期留在 Pinia；保存失败不会显示成功状态。
+- 落地事实：表单只提交变化过的键（patch），数值键转数字、`narrator_voice_params` 空值提交 null；密钥三态（留空=保留、填写=设置、勾选=清除），保存后立即清空表单明文并回读服务端遮蔽视图（Pinia 的 `values` 从不含明文）；保存失败与逐键 `rejected` 都不显示成功；首次配置引导覆盖 LLM 模式/端点/模型/密钥、TTS 驱动、旁白音色与试听、缓存上限/清空、ffmpeg 路径。GET /settings 仍是键值字典（契约 §11 已知边界），页面按白名单枚举键。
 
 ### P4-03 完成书架、导入与删除流程
 
-- 状态：待开始；主责：前端；规模：M；依赖：P4-01、P3-03。
+- 状态：完成（2026-11-24，交付 `web/src/components/Bookshelf.vue`、`Bookshelf.test.ts` 4 条；`Book` DTO 新增 `analysisState`（服务端取该书最近任务状态，未分析为 null）；`BookService.import_txt` 经 `text_processor.encoding.decode_bytes` 在写入前校验编码；`tests/server/test_book_service.py` 新增 2 条）；主责：前端；规模：M；依赖：P4-01、P3-03。
 - 范围：Bookshelf、book store、导入/进度/删除界面。
 - 实施：TXT 导入、编码与空文件错误；展示阅读/分析状态；重复内容处理与修订提示；删除时显示任务冲突及明确处理结果；原文件缺失可见。
 - 交付：书架完整状态与交互测试。
 - 完成条件：UTF-8/GBK 导入和刷新恢复通过；删除不绕过任务互斥；不会把未分析与分析失败混成同一状态。
+- 落地事实：书架卡片同时显示阅读位置、修订类型（规范/旧）、分析状态（未分析/分析中/分析失败/部分完成等）、原文件缺失；导入在前端拦非 txt 与空文件，服务端在落盘前解码（UTF-8/GBK/UTF-16/GB18030），不可解码或纯空白内容返回 400 且不登记；同名书籍二次确认；删除遇分析在跑返回 409，界面按 warning 呈现而不显示成功。
 
 ### P4-04 完成全量分析、取消与恢复面板
 
-- 状态：待开始；主责：前端；规模：M；依赖：P4-01、P3-08。
+- 状态：完成（2026-11-24，交付 `web/src/views/TasksPage.vue`、`web/src/app/analysisPhases.ts`、`TasksPage.test.ts` 4 条、`analysisPhases.test.ts` 5 条、`stores/analysis.test.ts` 5 条；阅读页新增「重新分析本章」）；主责：前端；规模：M；依赖：P4-01、P3-08。
 - 范围：analysis store、任务页/面板、局部分析入口。
 - 实施：首次分析、目标范围/预算提示、阶段进度；cancelling 与 cancelled 区分；partial/stale/interrupted/failed 可解释；继续/重试关联正确 job_id。
 - 交付：任务 UI、刷新恢复与迟到事件测试。
 - 完成条件：取消等待期间不显示已退出；旧 job 事件不能覆盖当前任务；刷新仍能看到真实任务；达到传播上限有继续入口。
+- 落地事实：阶段文案唯一来源 `PHASE_META`；cancelling 与 cancelled 分开（取消按钮在 cancelling 期间禁用），partial/interrupted/failed/cancelled 都保留「继续分析」入口（新 jobId，旧任务不自动重跑）；`mergeAnalysisStatus` 丢弃旧 job 终态，且不把已终态任务拉回 running；进度与消息来自 SSE，刷新后由 `GET /api/analysis/status` 恢复真实任务；局部分析入口在阅读页（右键单段或页头「重新分析本章」）。
 
 ### P4-05 完成按章阅读、定位和来源展示
 

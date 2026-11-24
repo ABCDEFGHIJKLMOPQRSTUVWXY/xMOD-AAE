@@ -52,7 +52,7 @@
 2. 换算只在前端一处实现（`web/src/reader/` 里已有 `model.ts`）：`codePointToUtf16` / `utf16ToCodePoint`。DOM `Selection`/`Range` 只接收 UTF-16 位置。
 3. 测试必须覆盖：emoji（代理对）、扩展汉字（BMP 外）、CRLF、重复对白、嵌套引号。语料已在 `tests/fixtures/corpus.py`。
 
-**验收**：现有 `tests/fixtures/golden/chapter_views.json` + `web/src/reader/model.test.ts` 已固定段内相对坐标；P4-01 补 emoji/CRLF 的往返换算用例。
+**验收**：现有 `tests/fixtures/golden/chapter_views.json` + `web/src/reader/model.test.ts` 已固定段内相对坐标；P4-01 已补 emoji/CRLF/代理对的往返换算用例（`model.test.ts` 19 条）。
 
 P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 
@@ -279,7 +279,8 @@ PUT/GET 双端用例。实现要点：
 浏览器回归执行方式（P0 现状 → P4 目标）：
 
 - 现状：`web/` 只有 Vitest 单测（1 个文件 5 条，`src/reader/model.test.ts`），无 jsdom、无 e2e。
-- P4-01 起：Vitest + ```vue/test-utils`（组件层）+ 一次真实浏览器冒烟（Playwright，仅覆盖播放/暂停/切章三条主路径）。
+- P4-01 起：Vitest + `@vue/test-utils`（组件层）+ 一次真实浏览器冒烟（Playwright，仅覆盖播放/暂停/切章三条主路径）。
+- P4-01 落地（2026-11-24）：jsdom 组件测试已启用（Bookshelf/SettingsPage/TasksPage/StateView）；`web/playwright.config.ts` + `web/e2e/smoke.spec.ts` 已就绪，缺 `PW_BASE_URL` 或浏览器内核时整组 skip 并记录「未执行」。
 - 不改变产品技术栈：仍是 Vue 3 + Vite + FastAPI，不引入 Electron/Tauri。
 - 依赖门槛：Playwright 只在开发依赖里，CI 缺失时该用例跳过并记录「未执行」，不以单测冒充浏览器验证。
 

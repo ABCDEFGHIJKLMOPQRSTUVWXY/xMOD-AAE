@@ -50,6 +50,8 @@ export class ApiError extends Error {
   status: number
   code: string
   retryable: boolean
+  /** 服务端是否显式给了 retryable（缺省时由错误码语义补全）。 */
+  retryableExplicit: boolean
   entityId: string | null
 
   constructor(status: number, body: ApiErrorBody) {
@@ -57,6 +59,7 @@ export class ApiError extends Error {
     super(message)
     this.status = status
     this.code = body.code ?? (status === 401 ? 'unauthorized' : 'internal')
+    this.retryableExplicit = typeof body.retryable === 'boolean'
     this.retryable = body.retryable ?? false
     this.entityId = body.entityId ?? null
   }
@@ -72,7 +75,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !(init.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json'
   }
-  const res = await fetch('/api' + path, { ...init, headers })
+  let res: Response
+  try {
+    res = await fetch('/api' + path, { ...init, headers })
+  } catch {
+    // fetch 抛异常 = 服务未启动/网络中断，不是 HTTP 错误；统一成 code=network，
+    // 让页面按「可重试」处理，而不是显示 undefined。
+    throw new ApiError(0, {
+      code: 'network',
+      message: '无法连接本地服务：请确认服务仍在运行，然后重试。',
+      retryable: true,
+    })
+  }
   if (!res.ok) {
     let body: ApiErrorBody = { detail: res.statusText }
     try {
@@ -86,6 +100,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, body)
   }
   return (await res.json()) as T
+}
+
+/** 给音频/媒体 URL 附加 token（<audio src> 不能带自定义请求头）。 */
+export function withToken(url: string): string {
+  const parsed = new URL(url, window.location.origin)
+  parsed.searchParams.set('token', getToken())
+  return parsed.toString()
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
