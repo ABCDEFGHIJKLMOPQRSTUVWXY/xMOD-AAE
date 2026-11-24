@@ -94,6 +94,34 @@ def test_canonical_view_matches_golden_without_opening_txt(seeded, chapter_index
     }
 
 
+def test_canonical_view_carries_manual_source(seeded):
+    """人工指定的来源必须读侧可见（P4-05）：不是靠猜 speaker 是否为 null。"""
+    from server.reader_service import ReaderService
+
+    ctx = seeded
+    segment = next(
+        row
+        for row in ctx["repo"].get_dialogue_segments(ctx["book_id"])
+        if row.get("speaker_id")
+    )
+    ctx["repo"].update_segment_attribution(
+        segment["id"], segment["speaker_id"], source="manual"
+    )
+    _sync_canonical(ctx)
+    with _forbid_txt(), _forbid_full_scan():
+        view = ReaderService(ctx["deps"]).build_chapter_view(
+            ctx["book_id"], segment["chapter_index"]
+        )
+    dialogue = [
+        item
+        for paragraph in view["paragraphs"]
+        if paragraph["paraIndex"] == segment["para_index"]
+        for item in paragraph["segments"]
+        if item["kind"] == "dialogue"
+    ]
+    assert dialogue[segment["span_index"]]["speakerSource"] == "manual"
+
+
 def test_chapter_titles_come_from_revision(seeded):
     from server.reader_service import ReaderService
 

@@ -60,6 +60,9 @@ class ParagraphSegment(BaseModel):
     kind: Literal["dialogue", "narration"]
     speaker: str | None
     speakerId: int | None
+    #: 归属来源（P4-05）："manual"=人工指定、"ai"=模型推断、null=无归属/旁白。
+    #: 阅读页据此显示「人工/AI/未知（低置信度）」。
+    speakerSource: str | None = None
 
 
 class Paragraph(BaseModel):

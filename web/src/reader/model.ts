@@ -16,6 +16,8 @@ export interface TextRun {
   kind: 'dialogue' | 'narration'
   speaker: string | null
   speakerId: number | null
+  /** 归属来源（P4-05）：manual / ai / null（旁白或无归属）。 */
+  speakerSource: string | null
   active: boolean
   text: string
 }
@@ -134,6 +136,7 @@ export function buildRuns(
       kind: seg?.kind ?? 'narration',
       speaker: seg?.speaker ?? null,
       speakerId: seg?.speakerId ?? null,
+      speakerSource: seg?.speakerSource ?? null,
       active: activeHit,
       text: text.slice(offsets[start], offsets[end]),
     })

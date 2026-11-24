@@ -62,6 +62,13 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 4. **三类标识不混用**（`text_processor/coordinates.py`）：`SegmentRef`（修订内文本坐标）、`AnalysisChunkRef`（切块计划内文本区间）、`AudioChunkRef`（缓存键，**不是**文本坐标）。
 5. **码点 ↔ UTF-16 只有两处实现**：后端 `coordinates.py`、前端 `web/src/reader/model.ts`；两侧都用 `docs/contracts/fixtures/coordinates.v1.json` 对拍（pytest 与 vitest 各一次）。交给 DOM 前必须 `codePointToUtf16`，反向用 `utf16ToCodePoint`（落在代理对中间时向下取整到整字符）。
 
+### 2.05 阅读页定位与来源（P4-05）
+
+- **按片段 ID 定位**：`segment_id = ch{chapterIndex}:p{paraIndex}:s{spanIndex}`，按段内第 spanIndex 个对白定位；重复对白不按文本搜索。
+- **修订守卫**：片段 ID 只在同一 `revision_id` 内有效；视图 revision 变化后旧定位立即作废，不套到新正文。
+- **段级来源**：`ParagraphSegment.speakerSource` 取 `manual` / `ai` / `null`；null 表示无归属（阅读页显示「低置信度/未知」）。
+- **进度**：`books.position.chunkIndex` 只用于保存章的位置标记与播放恢复，切章不误标。
+
 ### 2.1 修订与人工数据映射（P2-02）
 
 - **规范修订 ID 是确定性的**：`canonical:{parser_version}:{book_id}:{规范文本指纹前 16 位}`。同一解析器 + 同一规范文本重复导入命中同一修订，不重建；解析器版本变化即得到新修订。

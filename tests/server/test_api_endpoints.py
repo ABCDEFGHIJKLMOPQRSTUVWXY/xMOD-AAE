@@ -334,6 +334,21 @@ def test_manual_assign_new_then_clear(env):
     finally:
         repo.close()
 
+    # P4-05：章节视图把来源一并带出（人工指定 → speakerSource=manual）
+    head, para, span = segment_id.split(":")
+    view = client.get(
+        f"/api/books/{BOOK_ID}/chapters/{int(head[2:])}"
+    ).json()
+    dialogue = [
+        item
+        for paragraph in view["paragraphs"]
+        if paragraph["paraIndex"] == int(para[1:])
+        for item in paragraph["segments"]
+        if item["kind"] == "dialogue"
+    ]
+    assert dialogue[int(span[1:])]["speakerSource"] == "manual"
+    assert dialogue[int(span[1:])]["speaker"] == "路人乙"
+
     r = client.post(
         f"/api/books/{BOOK_ID}/segments/{segment_id}/speaker",
         json={"mode": "clear"},
@@ -346,6 +361,18 @@ def test_manual_assign_new_then_clear(env):
         assert row["id"] == sid  # 行保留、仅清空归属
     finally:
         repo.close()
+
+    view = client.get(
+        f"/api/books/{BOOK_ID}/chapters/{int(head[2:])}"
+    ).json()
+    dialogue = [
+        item
+        for paragraph in view["paragraphs"]
+        if paragraph["paraIndex"] == int(para[1:])
+        for item in paragraph["segments"]
+        if item["kind"] == "dialogue"
+    ]
+    assert dialogue[int(span[1:])]["speakerSource"] is None
 
 
 # ── 音色 / 缓存 ──────────────────────────────────────────────────

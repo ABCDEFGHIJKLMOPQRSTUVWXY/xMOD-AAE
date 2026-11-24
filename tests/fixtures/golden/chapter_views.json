@@ -16,7 +16,8 @@
             "end": 6,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -29,7 +30,8 @@
             "end": 29,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -42,21 +44,24 @@
             "end": 25,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 25,
             "end": 31,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 31,
             "end": 32,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -69,21 +74,24 @@
             "end": 4,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 4,
             "end": 11,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 11,
             "end": 12,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -96,21 +104,24 @@
             "end": 4,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 4,
             "end": 18,
             "kind": "dialogue",
             "speaker": "李四",
-            "speakerId": 2
+            "speakerId": 2,
+            "speakerSource": "ai"
           },
           {
             "start": 18,
             "end": 19,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -123,7 +134,8 @@
             "end": 13,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -136,21 +148,24 @@
             "end": 1,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 1,
             "end": 5,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 5,
             "end": 6,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -163,21 +178,24 @@
             "end": 1,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 1,
             "end": 8,
             "kind": "dialogue",
             "speaker": "李四",
-            "speakerId": 2
+            "speakerId": 2,
+            "speakerSource": "ai"
           },
           {
             "start": 8,
             "end": 9,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -190,21 +208,24 @@
             "end": 1,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 1,
             "end": 6,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 6,
             "end": 7,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -217,7 +238,8 @@
             "end": 39,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -230,21 +252,24 @@
             "end": 11,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 11,
             "end": 23,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 23,
             "end": 24,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -257,21 +282,24 @@
             "end": 8,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 8,
             "end": 15,
             "kind": "dialogue",
             "speaker": "李耀",
-            "speakerId": 3
+            "speakerId": 3,
+            "speakerSource": "ai"
           },
           {
             "start": 15,
             "end": 16,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -284,21 +312,24 @@
             "end": 13,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 13,
             "end": 25,
             "kind": "dialogue",
             "speaker": "李四",
-            "speakerId": 2
+            "speakerId": 2,
+            "speakerSource": "ai"
           },
           {
             "start": 25,
             "end": 26,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -311,21 +342,24 @@
             "end": 21,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 21,
             "end": 32,
             "kind": "dialogue",
             "speaker": "铁柱",
-            "speakerId": 4
+            "speakerId": 4,
+            "speakerSource": "ai"
           },
           {
             "start": 32,
             "end": 33,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       }
@@ -690,7 +724,8 @@
             "end": 6,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -703,7 +738,8 @@
             "end": 26,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -716,21 +752,24 @@
             "end": 14,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 14,
             "end": 21,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 21,
             "end": 22,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -743,21 +782,24 @@
             "end": 1,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 1,
             "end": 15,
             "kind": "dialogue",
             "speaker": "李耀",
-            "speakerId": 3
+            "speakerId": 3,
+            "speakerSource": "ai"
           },
           {
             "start": 15,
             "end": 16,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -770,21 +812,24 @@
             "end": 6,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 6,
             "end": 29,
             "kind": "dialogue",
             "speaker": "李四",
-            "speakerId": 2
+            "speakerId": 2,
+            "speakerSource": "ai"
           },
           {
             "start": 29,
             "end": 30,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -797,21 +842,24 @@
             "end": 7,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 7,
             "end": 27,
             "kind": "dialogue",
             "speaker": "铁柱",
-            "speakerId": 4
+            "speakerId": 4,
+            "speakerSource": "ai"
           },
           {
             "start": 27,
             "end": 28,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -824,21 +872,24 @@
             "end": 6,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 6,
             "end": 12,
             "kind": "dialogue",
             "speaker": "张三",
-            "speakerId": 1
+            "speakerId": 1,
+            "speakerSource": "ai"
           },
           {
             "start": 12,
             "end": 13,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -851,21 +902,24 @@
             "end": 9,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 9,
             "end": 16,
             "kind": "dialogue",
             "speaker": "铁柱",
-            "speakerId": 4
+            "speakerId": 4,
+            "speakerSource": "ai"
           },
           {
             "start": 16,
             "end": 17,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -878,21 +932,24 @@
             "end": 8,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 8,
             "end": 12,
             "kind": "dialogue",
             "speaker": "李耀",
-            "speakerId": 3
+            "speakerId": 3,
+            "speakerSource": "ai"
           },
           {
             "start": 12,
             "end": 13,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       }
@@ -1147,7 +1204,8 @@
             "end": 7,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -1160,7 +1218,8 @@
             "end": 15,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -1173,7 +1232,8 @@
             "end": 25,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -1186,21 +1246,24 @@
             "end": 16,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 16,
             "end": 35,
             "kind": "dialogue",
             "speaker": "铁柱",
-            "speakerId": 4
+            "speakerId": 4,
+            "speakerSource": "ai"
           },
           {
             "start": 35,
             "end": 36,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -1213,21 +1276,24 @@
             "end": 8,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 8,
             "end": 19,
             "kind": "dialogue",
             "speaker": "李耀",
-            "speakerId": 3
+            "speakerId": 3,
+            "speakerSource": "ai"
           },
           {
             "start": 19,
             "end": 20,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       },
@@ -1240,21 +1306,24 @@
             "end": 7,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           },
           {
             "start": 7,
             "end": 23,
             "kind": "dialogue",
             "speaker": "铁柱",
-            "speakerId": 4
+            "speakerId": 4,
+            "speakerSource": "ai"
           },
           {
             "start": 23,
             "end": 24,
             "kind": "narration",
             "speaker": null,
-            "speakerId": null
+            "speakerId": null,
+            "speakerSource": null
           }
         ]
       }

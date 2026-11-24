@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：0f6d3d0bc4bc4eee
+// 契约版本：1；schema digest：a15dae9aeb7e9703
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "0f6d3d0bc4bc4eee" as const
+export const CONTRACT_SCHEMA_DIGEST = "a15dae9aeb7e9703" as const
 
 export interface AckResult {
   ok: boolean
@@ -227,6 +227,7 @@ export interface ParagraphSegment {
   kind: "dialogue" | "narration"
   speaker: string | null
   speakerId: number | null
+  speakerSource?: string | null
 }
 
 export interface PlaybackAckBody {

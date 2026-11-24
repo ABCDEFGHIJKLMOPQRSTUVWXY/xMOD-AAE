@@ -1330,6 +1330,18 @@
           ],
           "title": "Speakerid"
         },
+        "speakerSource": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Speakersource"
+        },
         "start": {
           "title": "Start",
           "type": "integer"

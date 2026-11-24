@@ -362,11 +362,12 @@ M3 验收：服务与 API 无 Qt 依赖；配置、音色、分析和播放事�
 
 ### P4-05 完成按章阅读、定位和来源展示
 
-- 状态：待开始；主责：前端；规模：M；依赖：P4-01、P3-03、P2-01。
+- 状态：完成（2026-11-24，交付 `web/src/reader/segment.ts`、`ReaderView.vue`（来源/定位/进度标记）、`ReaderPage.vue`（片段定位输入与修订守卫）、后端 `ParagraphSegment.speakerSource`、`scripts/p4/refresh_chapter_golden.py`（受控重录黄金）；测试 `segment.test.ts` 8 条、`ReaderView.test.ts` 4 条、`ReaderPage.test.ts` 6 条、后端来源用例 2 条）；主责：前端；规模：M；依赖：P4-01、P3-03、P2-01。
 - 范围：ReaderPage、ReaderView、ChapterList、reader/model。
 - 实施：消费统一章节 DTO；高亮、点击定位、章节切换、进度恢复；展示未知/低置信度/旧结果兜底和来源；按片段 ID 定位，不模糊搜索正文。
 - 交付：阅读页、坐标与状态回归。
 - 完成条件：短句/序言完整；重复对白、emoji、扩展汉字不偏移；切换修订后旧定位不会误用于新正文。
+- 落地事实：段落过滤修正为「旧修订只跳过与标题相同的第 0 段，规范修订/序言的第 0 段正文保留」；段级来源 `speakerSource`（manual/ai/null）随章节视图下发，tooltip 显示人工指定/AI 推断/低置信度未知，人工归属绿线、未知归属红点线；`ch{chapter}:p{para}:s{span}` 定位框按 span 序号定位（重复对白不靠文本搜索），跨章先加载目标章，定位后提示所在句序号；定位请求携带 revisionId，视图 revision 变化即取消定位并清除既有高亮；保存章显示「上次读到第 N 句」+ 点线标记，播放起点仍由服务端 `books.position` 恢复。黄金 JSON 通过 `refresh_chapter_golden.py` 受控更新：先证明除 `speakerSource` 外逐字段一致才写回（3 章，20 个 AI 来源、1 个无来源）。
 
 ### P4-06 完成角色、音色和人工纠错界面
 

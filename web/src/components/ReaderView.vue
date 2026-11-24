@@ -10,8 +10,19 @@ import type { ChapterView, Paragraph } from '../api/types'
 import { usePlayerStore } from '../stores/player'
 import { buildRuns, dialogueSpanIndexOf } from '../reader/model'
 import type { TextRun } from '../reader/model'
+import { speakerTooltip } from '../reader/segment'
+import type { ParagraphRange } from '../reader/segment'
 
-const props = defineProps<{ view: ChapterView }>()
+const props = withDefaults(
+  defineProps<{
+    view: ChapterView
+    /** 按片段 ID 定位到的高亮区间。 */
+    located?: ParagraphRange | null
+    /** 上次阅读/播放位置（chunk 区间）。 */
+    resume?: ParagraphRange | null
+  }>(),
+  { located: null, resume: null },
+)
 const emit = defineEmits<{
   (e: 'seek-chunk', index: number): void
   (e: 'reanalyze', paraIndex: number): void
@@ -48,8 +59,26 @@ const activeRange = computed<{ paraIndex: number; start: number; end: number } |
 )
 
 const bodyParagraphs = computed(() =>
-  props.view.paragraphs.filter((p) => p.paraIndex >= 1),
+  props.view.paragraphs.filter((p) => {
+    if (p.paraIndex !== 0) return true
+    // 旧修订把章节标题放在第 0 段（golden 口径），跳过它避免标题重复；
+    // 规范修订/序言的第 0 段可能是真实正文（短段/序言），不能按序号丢内容。
+    return !(props.view.revisionKind === 'legacy' && p.text.trim() === props.view.title.trim())
+  }),
 )
+
+function overlaps(
+  run: TextRun,
+  range: ParagraphRange | null | undefined,
+  paraIndex: number,
+): boolean {
+  if (!range || range.paraIndex !== paraIndex) return false
+  return run.start < range.end && run.end > range.start
+}
+
+function tooltipOf(run: TextRun): string | undefined {
+  return run.kind === 'dialogue' ? speakerTooltip(run.speaker, run.speakerSource) : undefined
+}
 
 function runsOf(para: Paragraph): TextRun[] {
   const active =
@@ -85,7 +114,7 @@ function onRunContext(e: MouseEvent, para: Paragraph, run: TextRun) {
   const offset = Math.floor((run.start + run.end) / 2)
   const items: MenuItem[] = []
   if (run.kind === 'dialogue') {
-    items.push({ label: `角色：${run.speaker || '未知'}`, disabled: true })
+    items.push({ label: tooltipOf(run) ?? '', disabled: true })
     const segmentId = segmentIdOf(para, offset)
     if (segmentId) {
       items.push({
@@ -112,6 +141,19 @@ function onGlobalClick() {
 
 // ── 自动滚动到播放段（rAF + scrollIntoView nearest）──────────────
 let rafId = 0
+// 按片段 ID 定位后滚动到目标段落（不改播放状态）。
+watch(
+  () => props.located?.paraIndex,
+  async (paraIndex) => {
+    if (paraIndex === undefined || paraIndex === null) return
+    await nextTick()
+    // jsdom 没有 scrollIntoView；浏览器里才有。
+    container.value
+      ?.querySelector<HTMLElement>(`[data-para="${paraIndex}"]`)
+      ?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  },
+)
+
 watch(
   () => activeRange.value?.paraIndex,
   async () => {
@@ -149,9 +191,13 @@ onBeforeUnmount(() => {
         :class="{
           dialogue: run.kind === 'dialogue',
           narration: run.kind === 'narration',
+          manual: run.kind === 'dialogue' && run.speakerSource === 'manual',
+          unknown: run.kind === 'dialogue' && !run.speaker,
           active: run.active,
+          located: overlaps(run, located, para.paraIndex),
+          resume: overlaps(run, resume, para.paraIndex),
         }"
-        :title="run.kind === 'dialogue' ? `角色：${run.speaker || '未知'}` : undefined"
+        :title="tooltipOf(run)"
         @click="onRunClick(para, run)"
         @contextmenu="onRunContext($event, para, run)"
       >{{ run.text }}</span
@@ -206,9 +252,22 @@ onBeforeUnmount(() => {
 .narration {
   background: rgba(245, 245, 245, 0.3);
 }
+.manual {
+  border-bottom: 2px solid rgba(24, 160, 88, 0.75);
+}
+.unknown {
+  border-bottom: 1px dotted rgba(208, 48, 80, 0.7);
+}
 .active {
   background: rgba(255, 255, 0, 0.45);
   font-weight: 700;
+}
+.located {
+  background: rgba(32, 128, 240, 0.3);
+  outline: 1px solid rgba(32, 128, 240, 0.55);
+}
+.resume {
+  border-bottom: 2px dotted rgba(208, 140, 48, 0.85);
 }
 .ctx-menu {
   position: fixed;

@@ -214,11 +214,13 @@ class ReaderService:
                 kind = "dialogue" if is_dialogue else "narration"
                 speaker: str | None = None
                 speaker_id: int | None = None
+                speaker_source: str | None = None
                 if is_dialogue:
                     hit = speaker_map.get((para_idx, dialogue_run))
                     if hit is not None:
                         speaker = hit["name"] or None
                         speaker_id = hit["character_id"]
+                        speaker_source = hit.get("source") or "ai"
                     dialogue_run += 1
                 seg_items.append(
                     {
@@ -227,6 +229,7 @@ class ReaderService:
                         "kind": kind,
                         "speaker": speaker,
                         "speakerId": speaker_id,
+                        "speakerSource": speaker_source,
                     }
                 )
                 enriched.append(
@@ -310,11 +313,13 @@ class ReaderService:
                 end = segment["end_offset"] - para_start
                 speaker: str | None = None
                 speaker_id: int | None = None
+                speaker_source: str | None = None
                 if is_dialogue:
                     hit = speaker_map.get((para_index, segment["span_index"]))
                     if hit is not None:
                         speaker_id = hit["character_id"]
                         speaker = name_of(speaker_id)
+                        speaker_source = hit.get("source") or "ai"
                 seg_items.append(
                     {
                         "start": start,
@@ -322,6 +327,7 @@ class ReaderService:
                         "kind": segment["segment_kind"],
                         "speaker": speaker,
                         "speakerId": speaker_id,
+                        "speakerSource": speaker_source,
                     }
                 )
                 enriched.append(
@@ -384,7 +390,10 @@ class ReaderService:
                             ),
                             "character_id": cid,
                         }
-                    out[(r["para_index"], r["span_index"])] = names[cid]
+                    out[(r["para_index"], r["span_index"])] = {
+                        **names[cid],
+                        "source": r.get("speaker_source") or "ai",
+                    }
                 return out
             finally:
                 repo.close()
