@@ -24,6 +24,29 @@ from tests.fixtures.doubles import (  # noqa: E402
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+# ── 契约头默认值：测试客户端模拟真实 Web 页面 ────────────────────────
+@pytest.fixture(autouse=True)
+def default_contract_header(monkeypatch):
+    """P5-06 关闭过渡窗口后，不带契约头的请求会被 409 拒绝。
+
+    真实 Web 页面每个请求都带 X-Contract-Version；测试里的 TestClient 默认也带，
+    需要测不匹配的用例仍可在请求里显式覆盖。
+    """
+    from fastapi.testclient import TestClient
+
+    from server.contracts import CONTRACT_VERSION
+
+    original = TestClient.__init__
+
+    def patched(self, *args, **kwargs):
+        headers = dict(kwargs.pop("headers", None) or {})
+        headers.setdefault("X-Contract-Version", str(CONTRACT_VERSION))
+        kwargs["headers"] = headers
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", patched)
+
+
 # ── 隔离（autouse）：数据目录、密钥、网络 ────────────────────────────
 @pytest.fixture(autouse=True)
 def isolated_app_data(tmp_path, monkeypatch):

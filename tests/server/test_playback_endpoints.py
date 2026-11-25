@@ -15,6 +15,16 @@ from src.server.deps import get_deps, reset_deps
 from tests.fixtures.reader_setup import BOOK_ID, seed_analyzed_store
 
 
+def _ticket(session) -> dict:
+    pending = session._pending or {}
+    return {
+        "sessionId": session.session_id,
+        "generation": session.generation,
+        "playRequestId": pending.get("playRequestId", ""),
+        "audioChunkId": pending.get("audioChunkId", ""),
+    }
+
+
 @pytest.fixture
 def env(tmp_path):
     ctx = seed_analyzed_store(os.path.join(str(tmp_path), "store.db"), str(tmp_path))
@@ -100,7 +110,7 @@ def test_ack_ended_advances_after_ready(env):
     assert session.chunk_index == 0 and session._waiting_start is None
 
     # 下一个 chunk 未就绪：ended 后进入等待 1
-    client.post("/api/playback/ack/chunk-ended", json={"index": 0})
+    client.post("/api/playback/ack/chunk-ended", json={"index": 0, **_ticket(session)})
     assert session.chunk_index == 1
     assert session._waiting_start == 1
 
@@ -168,10 +178,17 @@ def test_ack_started_persists_position(env):
     )
     client.post("/api/playback/play", json={})
     assert client.post(
-        "/api/playback/ack/chunk-started", json={"index": 3}
+        "/api/playback/ack/chunk-started", json={"index": 0, **_ticket(session)}
     ).json()["ok"] is True
-    assert session.chunk_index == 3
-    assert ctx["store"].get_position(BOOK_ID) == (0, 3)
+    assert session.chunk_index == 0
+    assert ctx["store"].get_position(BOOK_ID) == (0, 0)
+
+    # 指令已消费后再来一条 ACK：不得改写进度
+    stale = client.post(
+        "/api/playback/ack/chunk-started", json={"index": 1, **_ticket(session)}
+    )
+    assert stale.json()["applied"] is False
+    assert ctx["store"].get_position(BOOK_ID) == (0, 0)
 
 
 def test_ack_audio_error_stops_playback(env):
@@ -187,7 +204,8 @@ def test_ack_audio_error_stops_playback(env):
     assert session.is_playing is True
 
     assert client.post(
-        "/api/playback/ack/audio-error", json={"index": 0, "message": "解码失败"}
+        "/api/playback/ack/audio-error",
+            json={"index": 0, "message": "解码失败", **_ticket(session)},
     ).json()["ok"] is True
     assert session.is_playing is False
     assert "解码失败" in (session.snapshot().error or "")

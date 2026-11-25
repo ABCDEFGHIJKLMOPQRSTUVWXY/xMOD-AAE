@@ -9,8 +9,8 @@
 - HTTP：请求头 `X-Contract-Version`；
 - SSE：查询参数 `contract`（EventSource 不能带自定义请求头）。
 
-缺省（不带）视为 **legacy 客户端**：`LEGACY_CLIENTS_ALLOWED` 为 True 时放行，
-这就是旧 Qt/旧 Web 构建的过渡窗口；P5-06 删除旧入口后置 False，缺省即拒绝。
+缺省（不带）视为 **legacy 客户端**：P5-06 删除旧入口后 `LEGACY_CLIENTS_ALLOWED`
+为 False，缺省即拒绝；新客户端必须带票。
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ CONTRACT_VERSION = 1
 CONTRACT_HEADER = "X-Contract-Version"
 CONTRACT_QUERY_PARAM = "contract"
 CONTRACT_PATH = "/api/contract"
-LEGACY_CLIENTS_ALLOWED = True
+LEGACY_CLIENTS_ALLOWED = False
 
 
 def parse_client_version(raw: str | None) -> int | None:

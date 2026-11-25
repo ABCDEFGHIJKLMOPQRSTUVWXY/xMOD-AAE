@@ -23,8 +23,6 @@ dependencies = [
 [project.optional-dependencies]
 # web：起本地服务（uvicorn）与静态托管。
 web = ["uvicorn[standard]>=0.52.0"]
-# desktop：过渡期 Qt 桌面端（P5-06 删除；不进 core/web）。
-desktop = ["PyQt6>=6.7.0", "pygame>=2.5.0"]
 # dev：测试与开发工具。
 dev = ["pytest>=8.0"]
 
@@ -47,8 +45,6 @@ include = [
     "tts_engine*",
     "character_engine*",
     "analysis_pipeline*",
-    "player*",
-    "ui*",
 ]
 
 [tool.setuptools.package-data]

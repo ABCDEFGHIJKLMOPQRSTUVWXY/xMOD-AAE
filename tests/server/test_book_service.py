@@ -20,7 +20,6 @@ from services.book_service import (
     BookNotFoundError,
     BookService,
 )
-from services.reading_adapter import open_book_for_ui
 from src.server.deps import init_deps, reset_deps
 from src.server.reader_service import ReaderService
 from tests.fixtures.reader_setup import BOOK_ID, seed_analyzed_store
@@ -246,19 +245,4 @@ def test_chapter_list_exposes_revision(ctx):
     assert chapter_list["chapterIndex"] == 0
 
 
-def test_desktop_adapter_matches_web_view(ctx):
-    """Qt 适配器与 Web 端点走同一份 ReaderService：标题/位置/修订必须一致。"""
-    deps = ctx["deps"]
-    service = ctx["make"]()
-    chapter_list = service.chapter_list(BOOK_ID)
 
-    data = open_book_for_ui(
-        ctx["store"], deps.driver_manager, deps.current_driver_id, BOOK_ID
-    )
-    assert [chunk["title"] for chunk in data.chapters] == [
-        item["title"] for item in chapter_list["chapters"]
-    ]
-    assert data.position[0] == chapter_list["chapterIndex"]
-    assert data.total_chapters == chapter_list["totalChapters"]
-    assert data.revision_id == chapter_list["revisionId"]
-    assert data.revision_kind == chapter_list["revisionKind"]

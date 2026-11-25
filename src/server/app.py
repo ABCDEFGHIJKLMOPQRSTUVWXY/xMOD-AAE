@@ -5,8 +5,8 @@
 - ``/api`` 前缀下挂健康检查与后续各端点路由；
 - 静态托管 ``web/dist``（SPA history 回退 index.html）。
 
-任何直接运行入口都应先调 :func:`.bootstrap.ensure_paths`，
-保证 ``src/`` 内的旧式顶层 import 可解析。
+正式入口走 ``xmod_aae.cli``（安装后顶层模块已在 site-packages）；仓库内调试脚本
+自行把 ``src/`` 放进 ``sys.path``（P5-06 删除了旧的 bootstrap/run 适配）。
 """
 from __future__ import annotations
 

@@ -306,19 +306,15 @@ class PlaybackSession:
     ) -> dict[str, Any]:
         """执行一次客户端 ACK，返回 ``{applied, reason, version}``。
 
-        票据（sessionId/generation/playRequestId[/audioChunkId]）齐全时严格校验：
-        与当前待确认指令不匹配 → ``applied=False`` 且**不推进正文**。
-        票据缺省 = 过渡期旧客户端，在 ``LEGACY_CLIENTS_ALLOWED`` 窗口内按旧语义执行
-        （P5-06 关闭窗口后一律拒绝）；重复结束 ACK 无论哪种客户端都幂等。
+        票据（sessionId/generation/playRequestId[/audioChunkId]）必须齐全：
+        与当前待确认指令不匹配 → ``applied=False`` 且**不推进正文**；缺票的旧客户端
+        一律拒绝（P5-06 关闭过渡窗口）。重复结束 ACK 幂等。
         """
-        from .contracts.version import LEGACY_CLIENTS_ALLOWED
-
         with self._lock:
-            if ticket:
-                if not self._ticket_matches(ticket):
-                    return self._ack_result(False, "stale_instruction")
-            elif not LEGACY_CLIENTS_ALLOWED:
+            if not ticket:
                 return self._ack_result(False, "legacy_ack_rejected")
+            if not self._ticket_matches(ticket):
+                return self._ack_result(False, "stale_instruction")
 
             if kind == "started":
                 if not self.is_playing:
@@ -383,16 +379,6 @@ class PlaybackSession:
 
     def _ack_result(self, applied: bool, reason: str) -> dict[str, Any]:
         return {"applied": applied, "reason": reason, "version": self.version}
-
-    # 兼容旧调用（无票据 = 过渡期语义）
-    def ack_chunk_started(self, index: int) -> None:
-        self.apply_ack("started", index)
-
-    def ack_chunk_ended(self, index: int) -> None:
-        self.apply_ack("ended", index)
-
-    def ack_audio_error(self, index: int, message: str = "") -> None:
-        self.apply_ack("audio_error", index, message=message)
 
     def _persist_position_locked(self, index: int) -> None:
         """真实起播即持久化进度（GUI 语义：位置反映到达过的章节/句）。"""

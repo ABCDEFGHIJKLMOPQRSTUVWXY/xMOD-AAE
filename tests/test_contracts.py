@@ -312,19 +312,31 @@ def test_contract_version_negotiation():
 
     client = TestClient(create_app(ServerConfig(port=0, token="")))
 
+    # 健康检查/契约协商是基础设施端点：启动探针不需要版本头，也不因版本不符被拦截。
     assert client.get("/api/health").status_code == 200
     assert (
+        client.get("/api/health", headers={"X-Contract-Version": "999"}).status_code
+        == 200
+    )
+    assert (
         client.get(
-            "/api/health", headers={"X-Contract-Version": str(CONTRACT_VERSION)}
+            "/api/contract", headers={"X-Contract-Version": "999"}
         ).status_code
         == 200
     )
 
-    stale = client.get("/api/health", headers={"X-Contract-Version": "999"})
+    # 业务端点：缺头或版本不符一律 409（P5-06 关闭过渡窗口）。
+    guarded = client.get("/api/settings", headers={"X-Contract-Version": ""})
+    assert guarded.status_code == 409
+    assert guarded.json()["code"] == "contract_mismatch"
+
+    stale = client.get("/api/settings", headers={"X-Contract-Version": "999"})
     assert stale.status_code == 409
     assert stale.json()["code"] == "contract_mismatch"
 
-    stale_sse = client.get("/api/health?contract=999")
+    stale_sse = client.get(
+        "/api/settings?contract=999", headers={"X-Contract-Version": ""}
+    )
     assert stale_sse.status_code == 409
 
 
@@ -340,7 +352,7 @@ def test_contract_info_endpoint():
     assert body["version"] == CONTRACT_VERSION
     assert body["schemaDigest"] == schema_digest()
     assert body["groups"] == list(GROUPS)
-    assert body["legacyClientsAllowed"] is True
+    assert body["legacyClientsAllowed"] is False
 
 
 # ── 7. 前端纪律 ──────────────────────────────────────────────────────

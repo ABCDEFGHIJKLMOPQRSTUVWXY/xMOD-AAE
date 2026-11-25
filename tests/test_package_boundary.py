@@ -186,9 +186,9 @@ def test_pyproject_declares_package_boundary():
         assert forbidden not in base, f"{forbidden} 不能出现在基础依赖里"
 
     extras = project["optional-dependencies"]
-    assert set(extras) >= {"web", "desktop", "dev"}
+    assert set(extras) >= {"web", "dev"}
+    assert "desktop" not in extras, "P5-06 后不再有 Qt 桌面依赖组"
     assert "uvicorn" in " ".join(extras["web"]).lower()
-    assert "pyqt6" in " ".join(extras["desktop"]).lower()
 
     setuptools_cfg = config["tool"]["setuptools"]
     assert setuptools_cfg["package-dir"][""] == "src"
@@ -208,12 +208,3 @@ def test_pyproject_declares_package_boundary():
     }
     assert not missing, f"这些包不会被装进 wheel：{sorted(missing)}"
 
-
-def test_legacy_entry_delegates_to_cli():
-    result = _run(
-        _python_args("-m", "src.server.run", "--help"),
-        cwd=REPO_ROOT,
-    )
-    assert result.returncode == 0, result.stderr[-1500:]
-    assert "--data-dir" in result.stdout, "旧入口没有转发到新 CLI"
-    assert "--check" in result.stdout

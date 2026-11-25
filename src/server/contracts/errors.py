@@ -174,7 +174,8 @@ def install_version_guard(app: FastAPI) -> None:
     @app.middleware("http")
     async def _contract_version_guard(request: Request, call_next):
         path = request.url.path
-        if path.startswith("/api/"):
+        # 健康检查与契约协商是基础设施端点：客户端在拿到版本前就要能访问。
+        if path.startswith("/api/") and path not in ("/api/health", "/api/contract"):
             raw = request.headers.get(CONTRACT_HEADER) or request.query_params.get(
                 "contract"
             )

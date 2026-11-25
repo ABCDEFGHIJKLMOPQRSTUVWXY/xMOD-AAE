@@ -10,6 +10,17 @@ import pytest
 from src.server.playback import PlaybackSession, SessionChunk
 
 
+def _ticket(session) -> dict:
+    """当前待确认指令的票据（P5-06 后缺票一律拒绝）。"""
+    pending = session._pending or {}
+    return {
+        "sessionId": session.session_id,
+        "generation": session.generation,
+        "playRequestId": pending.get("playRequestId", ""),
+        "audioChunkId": pending.get("audioChunkId", ""),
+    }
+
+
 def _chunk(index=0, text="你好", ready=False, failed=False,
            driver_id="edge-tts") -> SessionChunk:
     c = SessionChunk(
@@ -195,7 +206,7 @@ def test_auto_advance_waits_for_next_chunk(session, events):
     session.play()
     assert events.by("play")[0]["index"] == 0
 
-    session.ack_chunk_ended(0)
+    session.apply_ack("ended", 0, _ticket(session))
 
     assert session._waiting_start == 1
     assert len(events.by("play")) == 1
@@ -217,7 +228,7 @@ def test_playback_completes_at_end_of_chunks(session, events):
     session.chunks = chunks
     session.play()
 
-    session.ack_chunk_ended(0)
+    session.apply_ack("ended", 0, _ticket(session))
 
     assert not session.is_playing
     assert events.by("playback_finished") == [None]
@@ -327,7 +338,7 @@ def test_audio_error_ack_surfaces_once(session, events):
     session.chunks = chunks
     session.play()
 
-    session.ack_audio_error(0, "boom")
+    session.apply_ack("audio_error", 0, _ticket(session), "boom")
     assert not session.is_playing
     errs = events.by("playback_error")
     assert len(errs) == 1
@@ -353,7 +364,7 @@ def test_stale_ended_ack_ignored_after_seek(session, events):
     session.chunks = chunks
     session.play()  # 0
     session.seek_to_chunk(1)  # 现在 chunk_index=1
-    session.ack_chunk_ended(0)  # 陈旧结束事件：应被忽略
+    session.apply_ack("ended", 0, _ticket(session))  # 陈旧结束事件：应被忽略
 
     assert session.is_playing
     assert session.chunk_index == 1

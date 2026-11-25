@@ -90,8 +90,9 @@ def test_versions_are_monotonic(session):
     playback, events = session
     playback.load_chapter("book-a", 0, "第一章", [_chunk(0), _chunk(1)])
     playback.play()
-    playback.ack_chunk_started(0)
-    playback.ack_chunk_ended(0)
+    ticket = _ticket_from(playback, events)
+    playback.apply_ack("started", 0, ticket)
+    playback.apply_ack("ended", 0, ticket)
 
     versions = [data["version"] for _name, data in events if isinstance(data, dict)]
     assert versions == sorted(versions)
@@ -171,8 +172,8 @@ def test_started_ack_must_match_pending_index(session):
     assert playback.chunk_index == 0
 
 
-def test_legacy_started_ack_rejects_out_of_range(session):
-    """无票据的过渡期客户端同样不能把 index 推到章节之外。"""
+def test_ticketless_started_ack_rejected_after_retirement(session):
+    """P5-06 关闭过渡窗口：无票据的 ACK 一律拒绝，不推进正文。"""
     playback, _events = session
     playback.load_chapter("book-a", 0, "第一章", [_chunk(0)])
     playback.play()
@@ -180,7 +181,7 @@ def test_legacy_started_ack_rejects_out_of_range(session):
     outcome = playback.apply_ack("started", 5)
 
     assert outcome["applied"] is False
-    assert outcome["reason"] == "invalid_index"
+    assert outcome["reason"] == "legacy_ack_rejected"
     assert playback.chunk_index == 0
 
 
@@ -267,14 +268,16 @@ def test_tampered_ticket_is_rejected(session):
     assert playback.chunk_index == 0
 
 
-def test_legacy_ack_still_works_in_transition_window(session):
+def test_ticketless_ack_rejected_after_retirement(session):
+    """关闭过渡窗口后，缺票的结束 ACK 不再推进章节。"""
     playback, _events = session
     playback.load_chapter("book-a", 0, "第一章", [_chunk(0), _chunk(1)])
     playback.play()
 
-    assert playback.apply_ack("ended", 0)["applied"] is True
-    assert playback.chunk_index == 1
-    assert playback.apply_ack("ended", 0)["applied"] is False, "旧客户端也要幂等"
+    outcome = playback.apply_ack("ended", 0)
+    assert outcome["applied"] is False
+    assert outcome["reason"] == "legacy_ack_rejected"
+    assert playback.chunk_index == 0
 
 
 def test_client_claim_and_takeover(session):

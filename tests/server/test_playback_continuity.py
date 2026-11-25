@@ -62,7 +62,14 @@ def _play_last_chunk(session, chunks_count=1, total_chapters=2):
 
 
 def _end(playback, index):
-    return playback.apply_ack("ended", index)
+    pending = playback._pending or {}
+    ticket = {
+        "sessionId": playback.session_id,
+        "generation": playback.generation,
+        "playRequestId": pending.get("playRequestId", ""),
+        "audioChunkId": pending.get("audioChunkId", ""),
+    }
+    return playback.apply_ack("ended", index, ticket)
 
 
 def _last_ticket(events) -> dict:
