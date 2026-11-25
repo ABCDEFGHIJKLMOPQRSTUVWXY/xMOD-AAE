@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from ui.character_panel import sort_characters
+from services.character_sort import sort_characters
 
 
 def _c(name, role):

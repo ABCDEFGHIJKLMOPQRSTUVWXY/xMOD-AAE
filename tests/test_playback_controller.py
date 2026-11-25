@@ -13,10 +13,14 @@ preload thread are replaced with lightweight stubs.
 """
 import threading
 
-import pygame
 import pytest
 
-from PyQt6.QtCore import QCoreApplication
+# 桌面端独占：无 Qt/pygame 的环境（P5-02）跳过，而不是收集失败；P5-06 退役时删除本文件。
+pytest.importorskip("pygame", reason="Qt/pygame 桌面端测试；P5-06 退役")
+pytest.importorskip("PyQt6.QtCore", reason="Qt 桌面端测试；P5-06 退役")
+
+import pygame  # noqa: E402
+from PyQt6.QtCore import QCoreApplication  # noqa: E402
 
 from player.playback_controller import PlaybackController
 from tts_engine.segment_builder import ChunkInfo

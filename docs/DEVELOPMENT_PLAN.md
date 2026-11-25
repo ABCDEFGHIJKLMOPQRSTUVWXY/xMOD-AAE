@@ -415,11 +415,12 @@ M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→�
 
 ### P5-02 执行删除前的无 Qt 安装验证
 
-- 状态：待开始；主责：验证；规模：M；依赖：P5-01。
+- 状态：完成（2026-11-25，交付 `docs/reports/refactor/NO_QT_PRE_REPORT.md`、`scripts/p5/verify_no_qt.py`；证据：空 venv 54 个包无 Qt/pygame + sitecustomize 阻断 + 608 passed / 0 failed + 安装形态 HTTP 流程全过）；主责：验证；规模：M；依赖：P5-01。
 - 范围：独立新虚拟环境，仅正式 core/Web 依赖和必要测试依赖。
 - 实施：确认 PyQt6/pygame 未安装；执行核心/协议测试和 Web 生产流程；检查正式包导入链不进入旧桌面模块。旧源码留在仓库不算此项失败。
 - 交付：`NO_QT_PRE_REPORT.md`、安装包列表与启动/流程记录。
 - 完成条件：不安装、不导入 Qt/pygame 仍能完成 Web 流程；不能把跳过全部关键测试算作无 Qt 通过。
+- 落地事实：venv 放在系统临时目录（工作区 Low 完整性标签会让工作区内新建的 `python.exe` 以 Low 运行、写不了 `%TEMP%`，SQLite 报 `unable to open database file`；只影响验证环境）；44 个锁定依赖 + wheel + pytest 9.1.1 安装成功；任何 `import pygame`/`import PyQt6` 被 sitecustomize 阻断；全量 pytest 608 passed / 2 skipped / 0 failed（差额为 8 条 Qt 播放器用例 + 1 条 GUI 对比用例）；`create_app()` 后 `sys.modules` 无 `ui`/`player`/`PyQt6`/`pygame`；安装形态 HTTP 走通首页/契约/导入/章节/删除，无 token 401。通用行为 `sort_characters` 已从 `ui.character_panel` 迁到 `services/character_sort.py`，Qt 专属播放器测试加 `importorskip`，留 P5-06 退役。
 
 ### P5-03 执行完整迁移副本演练
 
