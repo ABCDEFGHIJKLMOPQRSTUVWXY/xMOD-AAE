@@ -433,11 +433,12 @@ M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→�
 
 ### P5-04 演练切换后回退与保留策略
 
-- 状态：待开始；主责：后端/验证；规模：M；依赖：P5-03。
+- 状态：完成（2026-11-25，交付 `docs/reports/refactor/ROLLBACK_RUNBOOK.md`、`docs/reports/refactor/P5_04_ROLLBACK.md`、`scripts/p5/rollback.py`、`tests/test_rollback.py`；证据：两类演练通过 + schema 版本拒绝测试）；主责：后端/验证；规模：M；依赖：P5-03。
 - 范围：回退脚本/手册、人工修改导出回放、数据目录锁和版本拒绝。
 - 实施：分别验证“新库无新写入”和“新库已有新人工修改”；后者保留新库，前向修复或验证导出/回放后回退；确定备份/旧表保留期限及清理条件。
 - 交付：`ROLLBACK_RUNBOOK.md`、两类演练结果和切换检查单。
 - 完成条件：不把恢复旧快照误称无损；不覆盖系统凭据；旧端不能误写新 schema；恢复步骤可由另一执行者按文档复现。
+- 落地事实：`scripts/p5/rollback.py` 提供 snapshot/restore/export/replay/drill；快照不含 `secrets.json`，导出跳过 `llm_api_key`/`mimo_api_key`，恢复前必须拿到数据目录锁；演练 A（无新写入）恢复后 `equalToSnapshot=true / changedTables=[]`，演练 B（有新人工修改）先证明裸恢复会丢修改，再 export→restore→replay 把音色、进度、人工覆盖、设置补回；`migrate()` 增加 `SchemaVersionError` 守卫（新库 + 旧程序直接拒绝）。保留期限：快照/导出/旧库至少 30 天，清理条件为新库连续 14 天正常且人工核对通过。
 
 ### P5-05 完成 G5-pre 删除前门槛审查
 

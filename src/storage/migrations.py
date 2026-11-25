@@ -581,6 +581,13 @@ def migrate(conn: sqlite3.Connection) -> int:
     CharacterStore.init_db() 创建。可重复调用，无副作用。
     """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > CURRENT_VERSION:
+        from storage.errors import SchemaVersionError
+
+        raise SchemaVersionError(
+            f"数据库 schema 版本 {version} 高于当前程序支持的 {CURRENT_VERSION}："
+            "旧程序打开新库时拒绝迁移与写入；请升级程序，或按 ROLLBACK_RUNBOOK 回退到旧库。"
+        )
     if version < 1:
         conn.executescript(_V2_TABLES)
         for table, column, ddl in _COLUMN_ADDITIONS:

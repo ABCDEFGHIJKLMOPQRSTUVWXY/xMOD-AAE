@@ -21,6 +21,14 @@ class RepositoryQueryError(StorageError):
         super().__init__(f"查询失败：{cause}；SQL={self.sql[:200]}")
 
 
+class SchemaVersionError(StorageError):
+    """数据库 schema 版本高于当前程序支持的版本。
+
+    旧程序打开新库时必须拒绝写入：新库可能已有旧代码不认识的列与表，
+    允许它继续跑就会产生半写、丢字段或破坏人工数据。
+    """
+
+
 class RepositoryWriteError(StorageError):
     """写失败。事务路径上由外层事务回滚；旧路径上已经回滚再抛出。"""
 
