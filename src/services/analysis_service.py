@@ -254,11 +254,19 @@ class AnalysisService:
         self.parse_book(book_id)
         # P2-04：把本次切块/预算/模型/提示词登记成一条切块计划；配置变化会得到
         # 新的 chunk_plan_id，旧结果不能按旧计划复用（复用规则在 P2-06）。
+        # parse_book 会重建章节/段并登记内容真实的 legacy 修订；导入时登记的那条
+        # 是「空结构」身份，不能拿它当发布基线，否则首块发布必然 stale。
         identity = self.repo.get_book_identity(book_id) or {}
         revision_id = identity.get("current_revision_id")
         current_plan_id = identity.get("current_chunk_plan_id")
         if revision_id and getattr(self, "plan_config", None):
             self.repo.ensure_chunk_plan(book_id, revision_id, self.plan_config)
+            identity = self.repo.get_book_identity(book_id) or identity
+            revision_id = identity.get("current_revision_id")
+            current_plan_id = identity.get("current_chunk_plan_id")
+        if job_context is not None:
+            job_context["revision_id"] = revision_id
+            job_context["chunk_plan_id"] = current_plan_id
         chunks = self.pipeline.build_chunks(book_id)
         total = len(chunks)
         if total == 0:

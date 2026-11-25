@@ -310,13 +310,19 @@ async def preview_audio(body: AudioPreviewBody):
         raise ContractError(
             ErrorCode.invalid_request, f"未知 TTS 驱动: {body.driver}", entity_id="preview"
         )
-    result = cache.get_or_synthesize_result(
-        body.text,
-        body.voiceId,
-        1.0,
-        driver.synthesize,
-        driver_id=driver.id,
-        voice_params=body.voiceParams,
+    # 驱动是同步实现（edge-tts 在内部 asyncio.run）：必须在工作线程里跑，
+    # 直接在事件循环线程调用会让合成协程永远得不到 await（502）。
+    from fastapi.concurrency import run_in_threadpool
+
+    result = await run_in_threadpool(
+        lambda: cache.get_or_synthesize_result(
+            body.text,
+            body.voiceId,
+            1.0,
+            driver.synthesize,
+            driver_id=driver.id,
+            voice_params=body.voiceParams,
+        )
     )
     if not result.ok:
         raise ContractError(
