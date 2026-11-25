@@ -406,11 +406,12 @@ M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→�
 
 ### P5-01 生成可安装的发布候选
 
-- 状态：待开始；主责：后端/验证；规模：M；依赖：P4-08、P3-02。
+- 状态：完成（2026-11-25，实现提交 `bb99aa9`，交付 `docs/reports/refactor/P5_01_RELEASE.md`、`docs/RELEASE.md`、`requirements/runtime.lock.txt`、`scripts/p5/*`、`src/xmod_aae/{release,diagnostics}.py`；证据：干净树构建 + 空 venv 21/21 项安装对拍 + pytest 617 passed）；主责：后端/验证；规模：M；依赖：P4-08、P3-02。
 - 范围：包元数据、依赖锁定、静态产物、统一 CLI、Windows 启停与诊断。
 - 实施：固定已验证依赖组合；打包 Vue 生产页面；验证不依赖仓库 cwd、Vite 开发服务或路径注入；版本清单关联数据库迁移版本和契约版本。
 - 交付：发布候选、安装/升级/启动说明、产物清单。
 - 完成条件：干净目录可安装和启动；静态资源与 API 同版本；缺构建产物/驱动配置/目录权限有明确错误。
+- 落地事实：发布候选为 wheel + sdist + `release-manifest.json`（应用 0.1.0 / 契约 1 / 数据库 11），页面随 wheel 分发，安装形态 `repoRoot=null`、`webDistSource=package`；`--check` 输出四元组与启动诊断，`--strict` 与启动入口在缺页面或数据目录不可写时返回 2 并给出可执行提示；空 venv 按 `requirements/runtime.lock.txt` 安装 44 个依赖后，用 console script 走通首页/静态资源/鉴权/契约对拍（21 项全过）；Windows 启停脚本 start/status/logs/stop 实测可停掉 uvicorn 子进程。证据见 `docs/reports/refactor/P5_01_RELEASE.md`。
 
 ### P5-02 执行删除前的无 Qt 安装验证
 
