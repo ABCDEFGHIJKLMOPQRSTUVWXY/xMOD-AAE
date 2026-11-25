@@ -424,11 +424,12 @@ M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→�
 
 ### P5-03 执行完整迁移副本演练
 
-- 状态：待开始；主责：后端/验证；规模：L；依赖：P5-01、P1-07、P2-02、P4-06。
+- 状态：完成（2026-11-25，交付 `docs/reports/refactor/MIGRATION_ACCEPTANCE.md`、`scripts/p5/migrate_acceptance.py`、`tests/fixtures/migration_scenarios.py`、`tests/test_migration_acceptance.py`；证据：v1 场景 9 项 + v7 场景 12 项检查全过，中断矩阵 15/15 无失败）；主责：后端/验证；规模：L；依赖：P5-01、P1-07、P2-02、P4-06。
 - 范围：一致性备份、全部迁移、legacy 标记、人工映射和核对工具。
 - 实施：覆盖多本书、旧库缺字段、源文件缺失、重复对白、人工音色/归属、进度；逐迁移点中断再执行；核对完整性、外键、数量及关键字段内容。
 - 交付：`MIGRATION_ACCEPTANCE.md`、可重放种子和未映射清单。
 - 完成条件：升级可重入；人工数据无静默损失；所有差异有解释；旧分析可信程度如实标注；不操作真实用户库。
+- 落地事实：两个可重放种子（V1 多书缺文件 / v7 重复对白 + 人工覆盖 + 待确认 + 旧分析 + 进度）走真实 `init_db → migrate`；迁移前后按投影列对比，v1 的 3 本 legacy 修订中缺失源文件的书保持 `source_hash=NULL / verified=0`，v7 的重复对白保持 2 行 2 id、`revision_text` 为空、`reading_revision_id` 不被自动切换；未映射清单可查询（1 段无归属对白 + 1 条待确认）；11 个 v1 中断点 + 4 个 v7 中断点全部可重入且 0 失败。证据见 `docs/reports/refactor/MIGRATION_ACCEPTANCE.md`。
 
 ### P5-04 演练切换后回退与保留策略
 
