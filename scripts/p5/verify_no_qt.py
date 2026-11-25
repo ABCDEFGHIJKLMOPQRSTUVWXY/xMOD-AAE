@@ -350,7 +350,10 @@ def verify(
                 flow["deleteStatus"] = http_delete(base, token, f"/api/books/{book_id}")
                 record("删除书籍 200", flow["deleteStatus"] == 200, flow["deleteStatus"])
 
-            no_token = urllib.request.Request(f"{base}/api/books")
+            no_token = urllib.request.Request(
+                f"{base}/api/books",
+                headers={"X-Contract-Version": CONTRACT_VERSION},
+            )
             try:
                 with urllib.request.urlopen(no_token, timeout=5) as response:
                     flow["noToken"] = response.status
