@@ -21,7 +21,7 @@ D:\apps\xmod-aae\Scripts\python.exe -m pip install "D:\dist\xmod_aae-0.1.0-py3-n
 ```
 
 - `[web]` 是必需的：它带来 `uvicorn`。不装它时服务能导入但不能监听端口。
-- 依赖组：核心依赖 8 个 + `web` 组；`desktop`（PyQt6/pygame）是过渡期可选组，P5-06 删除。
+- 依赖组：核心依赖 + `web` 组（`uvicorn`）；P5-06 起不再有 `desktop` 组。
 - 可复现的依赖组合见 `requirements/runtime.lock.txt`（44 个包，全部 `name==version`）：
 
 ```powershell
@@ -76,6 +76,6 @@ xmod-aae --check --strict     # 同上；缺页面/数据目录不可写时退�
 
 ## 7. 已知边界
 
-- Qt 桌面端代码仍随 wheel 分发（`ui*`、`player*`），只在 `desktop` 组安装；P5-06 删除。
+- P5-06 起 wheel 不再包含 `ui`/`player` 或 Qt 依赖；安装后只有 Web 形态。
 - `legacyClientsAllowed` 仍为 `true`（旧客户端过渡窗口）；P5-06 关闭。
 - 真实 LLM / Edge / MiMo 与真实 Chromium 的发布候选复测属 P5-02～P5-07 的门槛，本文件只覆盖安装与启动。

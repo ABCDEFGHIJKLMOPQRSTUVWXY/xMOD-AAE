@@ -111,9 +111,13 @@ def parse_pytest_summary(text: str) -> dict[str, Any]:
     return summary
 
 
+CONTRACT_VERSION = "1"  # /api/contract 报的版本；业务端点缺头会被 409
+
+
 def http_json(base: str, token: str, path: str) -> tuple[int, Any]:
     request = urllib.request.Request(
-        f"{base}{path}", headers={"X-Auth-Token": token}
+        f"{base}{path}",
+        headers={"X-Auth-Token": token, "X-Contract-Version": CONTRACT_VERSION},
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
@@ -136,6 +140,7 @@ def http_upload(base: str, token: str, path: str, file_path: Path) -> tuple[int,
         method="POST",
         headers={
             "X-Auth-Token": token,
+            "X-Contract-Version": CONTRACT_VERSION,
             "Content-Type": f"multipart/form-data; boundary={boundary}",
         },
     )
@@ -148,7 +153,9 @@ def http_upload(base: str, token: str, path: str, file_path: Path) -> tuple[int,
 
 def http_delete(base: str, token: str, path: str) -> int:
     request = urllib.request.Request(
-        f"{base}{path}", method="DELETE", headers={"X-Auth-Token": token}
+        f"{base}{path}",
+        method="DELETE",
+        headers={"X-Auth-Token": token, "X-Contract-Version": CONTRACT_VERSION},
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:

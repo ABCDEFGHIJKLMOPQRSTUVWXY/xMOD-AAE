@@ -1,21 +1,23 @@
 # xMOD-AAE 模块参考
 
+> **P5-06 已退役桌面端**：`src/main.py`、`src/player/`、`src/ui/`、`src/server/run.py`、`src/server/bootstrap.py`、`src/services/reading_adapter.py` 已删除；本文相关章节保留为历史存档，当前实现以 Web 服务端与 `src/xmod_aae/` 入口为准。
+
 本文按当前源码逐模块描述**真实存在**的公开类/函数与关键行为。凡是只在名称上见到、无法从代码确证的行为，一律标注「未确认」，不做推测。文档口径：签名与行为抄自源码，不引用已删除的模块（`character_engine/aggregator.py`、`speaker_normalizer.py` 已不存在）。
 
 ## 1. 分层结构
 
 | 层 | 目录 | 模块 | 一句话职责 |
 |---|---|---|---|
-| 入口/基础设施 | `src/` | `main.py` `config.py` `secret_store.py` | 桌面端进程入口；数据目录与 V2 参数默认值；API 密钥的安全读写 |
+| 入口/基础设施 | `src/` | `config.py` `secret_store.py` `xmod_aae/` | 数据目录与 V2 参数默认值；API 密钥的安全读写；CLI/发布清单/诊断 |
 | 文本处理 | `src/text_processor/` | `encoding.py` `chapter.py` `dialogue.py` | 二进制→文本（编码探测）、文本→章节、段落→对白/旁白分段 |
 | 应用服务 | `src/services/` | `analysis_service.py` | 编排「解析落库 → 切块 → 逐 chunk 分析 → 局部重分析」，向 UI/Web 暴露 `parse_book_text` 与 `AnalysisService` |
 | 分析流水线 | `src/analysis_pipeline/` | `models.py` `chunk_builder.py` `scene_detector.py` `context_builder.py` `analyzer.py` `resolution.py` `validator.py` `state_manager.py` `memory_manager.py` `version_manager.py` `pipeline.py` | V2 核心：切块、上下文、LLM 分析、角色解析、校验、叙事状态、记忆、版本 |
 | 存储 | `src/storage/` | `repository.py` `migrations.py` | V2 表的全部读写；`PRAGMA user_version` 版本化幂等迁移 |
 | 角色引擎 | `src/character_engine/` | `character_store.py` `llm_analyzer.py` `voice_mapper.py` `voice_design.py` | V1 表读写（books/characters/voice_map/settings）；LLM 底层调用；角色→音色分配；自然语言音色描述 |
 | 语音合成 | `src/tts_engine/` | `segment_builder.py` `cache_manager.py` `preloader.py` `voice_registry.py` `edge_tts_client.py` `audio_converter.py` `drivers/` | 分段合成单元构建、缓存键与淘汰、共享预载循环、音色表、两个引擎驱动 |
-| 播放（桌面端） | `src/player/` | `playback_controller.py` `chunk_queue.py` `audio_player.py` | Qt/pygame 播放状态机、后台合成队列、pygame 封装 |
-| 界面（桌面端） | `src/ui/` | 8 个文件 | PyQt6 主窗口与控件 |
-| 服务端（Web） | `src/server/` | `app.py` `run.py` `deps.py` `hub.py` `auth.py` `config.py` `bootstrap.py` `reader_service.py` `playback.py` `analysis_jobs.py` `preloader.py` `endpoints/` | FastAPI 应用、SSE hub、无头播放会话、章节视图契约、8 组端点 |
+| 播放（桌面端，已删除） | `src/player/` | — | P5-06 退役；播放决策在 `server/playback.py`，出声在浏览器 |
+| 界面（桌面端，已删除） | `src/ui/` | — | P5-06 退役；界面在 `web/` |
+| 服务端（Web） | `src/server/` | `app.py` `deps.py` `hub.py` `auth.py` `config.py` `contracts/` `reader_service.py` `playback.py` `analysis_jobs.py` `preloader.py` `endpoints/` | FastAPI 应用、SSE hub、无头播放会话、章节视图契约、8 组端点 |
 | 前端（Web） | `web/src/` | `api/` `audio/` `reader/` `stores/` `components/` `views/` | Vue3 + Pinia 客户端：HTTP/SSE 接入、HTMLAudio 引擎、渲染模型与组件 |
 
 ```mermaid
@@ -75,7 +77,7 @@ flowchart TB
 
 ## 2. 入口与基础设施
 
-### `src/main.py` — 桌面端进程入口
+### `src/main.py` — 桌面端进程入口（历史存档，P5-06 已删除）
 
 - `main()`：设 `QT_QPA_PLATFORM=windows:darkmode=0`、`PYGAME_HIDE_SUPPORT_PROMPT=1` → `pygame.init()` + `pygame.mixer.init()` → `QApplication`（Fusion 风格）→ `MainWindow().show()` → `app.exec()`；`finally` 里 `pygame.mixer.quit()` / `pygame.quit()`。
 - 导入语句是 `from ui.main_window import MainWindow`，**不带包前缀**。为什么重要：在仓库根目录执行 `python -m src.main` 会以 `ModuleNotFoundError: No module named 'ui'` 退出，必须先让 `src/` 进入 `sys.path`（`cd src && python main.py`，或 `PYTHONPATH=src python -m src.main`）。桌面端入口没有像 `src/server/run.py` 那样调用 `bootstrap.ensure_paths()`。
@@ -344,7 +346,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 
 - `create_driver_manager(get_settings=None, set_settings=None) -> DriverManager`：注册 `EdgeTTSDriver` + `MiMoTTSDriver`。`tts_engine/__init__.py` 另导出 `get_voices` / `CacheManager` / `ChunkInfo` / `build` 等常用符号。
 
-## 9. 播放层（桌面端）`src/player/`
+## 9. 播放层（桌面端，历史存档；P5-06 已删除）`src/player/`
 
 ### `src/player/playback_controller.py` — 播放状态机（QObject）
 
@@ -445,7 +447,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 
 全部路由都挂 `Depends(require_token)`（`/api/health` 除外）。
 
-## 11. 界面层（桌面端）`src/ui/`
+## 11. 界面层（桌面端，历史存档；P5-06 已删除）`src/ui/`
 
 ### `src/ui/main_window.py` — 主窗口与业务编排
 

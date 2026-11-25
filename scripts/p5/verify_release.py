@@ -256,6 +256,7 @@ def install_from_lock(
 
 def http_get(url: str, token: str = "", timeout: float = 10.0) -> tuple[int, bytes, dict[str, str]]:
     headers = {"X-Auth-Token": token} if token else {}
+    headers["X-Contract-Version"] = "1"
     request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
