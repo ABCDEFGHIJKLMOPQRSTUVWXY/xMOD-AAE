@@ -7,6 +7,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+# 发布/验证脚本的本地暂存（不提交）
+.tmp_release/
 .kilo/
 node_modules/
 npm-debug.log*

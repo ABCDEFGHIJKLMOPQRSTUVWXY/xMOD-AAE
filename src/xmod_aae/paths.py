@@ -46,3 +46,19 @@ def web_dist_dir() -> Path:
     if root is not None:
         return root / "web" / "dist"
     return bundled
+
+
+def web_dist_source() -> str:
+    """静态资源的解析来源：env / package / source-tree / missing。
+
+    web_dist_dir() 在什么都找不到时仍返回 package 位置（便于报错时给出预期
+    路径）；这里只回答「实际用的是哪一种」，供 --check 与启动诊断展示。
+    """
+    if os.environ.get(ENV_WEB_DIST):
+        return "env"
+    if (bundled_web_dist() / "index.html").is_file():
+        return "package"
+    root = repo_root()
+    if root is not None and (root / "web" / "dist" / "index.html").is_file():
+        return "source-tree"
+    return "missing"

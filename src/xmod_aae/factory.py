@@ -68,4 +68,5 @@ def describe_environment() -> dict[str, Any]:
         "dbPath": get_db_path(),
         "webDist": str(dist),
         "webDistExists": (dist / "index.html").is_file(),
+        "webDistSource": paths.web_dist_source(),
     }
