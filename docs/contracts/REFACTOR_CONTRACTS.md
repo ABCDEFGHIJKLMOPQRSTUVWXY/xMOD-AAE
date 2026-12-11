@@ -106,6 +106,7 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **角色与别名按位置截断**：`characters.first_seen_chapter <= 当前章`，别名用 `COALESCE(alias.first_seen_chapter, character.first_seen_chapter)`。`pinned=1` 是用户显式决定，角色本体的位置限制例外放行（别名仍按位置）。
 - **记忆与关系按来源有效性过滤**：必须 `JOIN effective_chunk_results` 且 `(revision_id, chunk_plan_id, attempt_id)` 三者与来源完全一致，同时 `source_chunk_sequence <= 当前块`。重新发布、换计划、换修订、失败未发布都会让旧来源自动失效——数据不删除，只是不再进入上下文。
 - **旧知识默认不注入**：迁移 v10 之前的记忆没有 revision/plan/attempt 来源，回填不到就保持为空；这类行不参与新分析的检索。
+- **可选向量检索（P6-02，默认关闭）**：设置 `retrieval_mode=hybrid` 且存在索引时，`memory_items_hybrid` 在**同一份已授权候选**（书/修订/计划/进度/来源有效/stale 过滤）上按 embedding 相似度把自己的前 6 条排到注入清单前面，结构化前 50 条原样保留；缺索引、`embedding_model` 不匹配或 embedding 调用失败都退回纯结构化。索引是派生 sidecar（`cache/vector/`，含 model/dim/version），换模型必须重建，删除后不影响主流程。
 
 ### 2.5 复用判定与重分析范围（P2-06）
 

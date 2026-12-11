@@ -105,11 +105,13 @@ class ScopedRetrieval:
         )
 
     def memory_items(
-        self, scope: RetrievalScope, limit: int = 100
+        self, scope: RetrievalScope, limit: int | None = 100
     ) -> list[dict]:
-        """事实/事件：同书同修订同计划、进度不超前、来源尝试仍有效。"""
-        return self.repo._rows(
-            """SELECT m.* FROM memory_items m
+        """事实/事件：同书同修订同计划、进度不超前、来源尝试仍有效。
+
+        limit=None 返回全部候选（向量重排要用同一份已授权候选集）。
+        """
+        sql = """SELECT m.* FROM memory_items m
                JOIN effective_chunk_results e
                  ON e.book_id = m.book_id
                 AND e.revision_id = m.source_revision_id
@@ -125,13 +127,40 @@ class ScopedRetrieval:
                        AND st.revision_id = m.source_revision_id
                        AND st.chunk_plan_id = m.source_chunk_plan_id
                        AND st.chunk_id = m.source_chunk_id)
-               ORDER BY m.priority DESC, m.id
-               LIMIT ?""",
-            (
-                scope.book_id,
-                scope.revision_id,
-                scope.chunk_plan_id,
-                scope.chunk_sequence,
-                limit,
-            ),
-        )
+               ORDER BY m.priority DESC, m.id"""
+        params: list = [
+            scope.book_id,
+            scope.revision_id,
+            scope.chunk_plan_id,
+            scope.chunk_sequence,
+        ]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        return self.repo._rows(sql, tuple(params))
+
+    def memory_items_hybrid(
+        self,
+        scope: RetrievalScope,
+        *,
+        semantic,
+        query_text: str,
+        limit: int = 50,
+        semantic_limit: int = 6,
+    ) -> list[dict]:
+        """结构化候选 + 语义重排补充（P6-02）。
+
+        候选集**仍然**由 memory_items 的过滤条件决定（书/修订/计划/进度/来源
+        有效/stale）；向量只在其中排先后，不可能召回范围外的知识。embedding
+        失败时退回纯结构化结果，主流程不受影响。
+        """
+        candidates = self.memory_items(scope, limit=None)
+        structured = candidates[: max(0, int(limit))]
+        try:
+            extra = semantic.rank(candidates, query_text, semantic_limit)
+        except Exception:  # noqa: BLE001 - 可选增强不能拖垮主流程
+            return structured
+        seen = {int(row["id"]) for row in structured}
+        fresh = [row for row in extra if int(row["id"]) not in seen]
+        # 语义命中优先注入（否则会被 max_lines 截断），结构化结果补齐剩余额度。
+        return fresh + structured

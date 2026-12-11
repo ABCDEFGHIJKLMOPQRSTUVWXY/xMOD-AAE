@@ -1,0 +1,110 @@
+{
+  "generated_at": "2026-12-12T01:19:41+0800",
+  "python": "3.11.4",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "embedder": "bge-m3:latest",
+  "dim": 1024,
+  "fillers": 90,
+  "semantic_limit": 6,
+  "index": {
+    "items": 93,
+    "candidates": 93,
+    "build_ms": 1711.9,
+    "size_kb": 2066.5,
+    "embed_calls": 6,
+    "embed_items": 93
+  },
+  "cost": {
+    "provider": "local-ollama",
+    "per_query_embed_calls": 1,
+    "eval_total_query_calls": 7,
+    "note": "本地模型，无外部计费；每次评测做两次检索（注入 + 诱饵审计），故 eval_total_query_calls = 2 x 用例数"
+  },
+  "results": {
+    "cases": [
+      {
+        "name": "long_distance_alias",
+        "query_seq": 100,
+        "gold_seq": 60,
+        "structured": {
+          "hit": false,
+          "lines": 12,
+          "ms": 2.436
+        },
+        "hybrid": {
+          "hit": true,
+          "lines": 12,
+          "ms": 63.766,
+          "structured_lines_kept": 8
+        }
+      },
+      {
+        "name": "character_reappearance",
+        "query_seq": 104,
+        "gold_seq": 65,
+        "structured": {
+          "hit": false,
+          "lines": 12,
+          "ms": 1.84
+        },
+        "hybrid": {
+          "hit": true,
+          "lines": 12,
+          "ms": 82.395,
+          "structured_lines_kept": 6
+        }
+      },
+      {
+        "name": "historical_event",
+        "query_seq": 108,
+        "gold_seq": 70,
+        "structured": {
+          "hit": false,
+          "lines": 12,
+          "ms": 1.511
+        },
+        "hybrid": {
+          "hit": true,
+          "lines": 12,
+          "ms": 70.776,
+          "structured_lines_kept": 8
+        }
+      }
+    ],
+    "decoys": [
+      {
+        "name": "cross_book",
+        "kind": "other_book",
+        "leaked_structured": false,
+        "leaked_hybrid": false
+      },
+      {
+        "name": "future_chapter",
+        "kind": "future",
+        "leaked_structured": false,
+        "leaked_hybrid": false
+      },
+      {
+        "name": "other_plan",
+        "kind": "other_plan",
+        "leaked_structured": false,
+        "leaked_hybrid": false
+      },
+      {
+        "name": "stale_source",
+        "kind": "stale",
+        "leaked_structured": false,
+        "leaked_hybrid": false
+      }
+    ],
+    "structured_recall": 0.0,
+    "hybrid_recall": 1.0,
+    "structured_ms_median": 1.84,
+    "hybrid_ms_median": 70.776,
+    "structured_lines_retained": [
+      8,
+      6,
+      8
+    ]
+  }
+}

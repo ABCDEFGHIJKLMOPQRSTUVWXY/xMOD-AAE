@@ -1,7 +1,7 @@
 # xMOD-AAE 重构开发计划
 
 日期：2026-11-22  
-状态：P0—P5 全部完成（逐项状态见各任务条，末次为 P5-09）；P6 可选增强中 P6-01 已完成，P6-02/P6-03 未开始。  
+状态：P0—P5 全部完成（逐项状态见各任务条，末次为 P5-09）；P6 可选增强中 P6-01、P6-02 已完成，P6-03 未开始。  
 上位方案：[Vue Web + 本地 FastAPI 重构方案](REFACTOR_PLAN.md)。本文负责将方案拆成开发任务、依赖、交付和验收。
 
 ## 1. 执行规则
@@ -499,10 +499,11 @@ M5 完成：G5-pre（`QT_RETIREMENT_GATE.md`）、G5-post（`P5_07_G5_POST.md`�
 
 ### P6-02 对照评测可选向量检索
 
-- 状态：待开始；主责：后端/验证；规模：L；依赖：P5-07、P2-07。
+- 状态：完成（2026-12-11，交付 `docs/reports/refactor/P6_02_VECTOR_RETRIEVAL.md`、`P6_02_VECTOR_RETRIEVAL.json`；新增用例 8 条）；主责：后端/验证；规模：L；依赖：P5-07、P2-07。
 - 实施：选择独立长距离标注样本；对比结构化检索和混合检索；所有召回仍经过书籍/修订/计划/进度/来源有效性过滤；索引可重建并记录模型版本。
 - 交付：准确率、错误注入、延迟、费用对照和启用/不启用结论。
 - 完成条件：只有可复现净收益才进入正式默认配置；禁用后主流程仍完整；不把逐书隔离变成逐书部署服务。
+- 落地事实：新增 `src/analysis_pipeline/vector_index.py`（本地 Ollama embedding、可重建 sidecar 索引、`SemanticRecall` 重排）与 `retrieval.memory_items_hybrid`；**向量只重排 ScopedRetrieval 已授权候选，不扩召回**；`MemoryManager.retrieve(semantic=...)` 注入，设置 `retrieval_mode`（`structured` 默认 / `hybrid`）、`embedding_model`，缺索引或 embedding 失败自动退回结构化。样本：三条长距离证据被 90 条同质旁白挤出结构化窗口，bge-m3（1024 维）下结构化召回 0/3、混合 3/3；跨书/后章/旧计划/stale 四类同文诱饵两种模式 0 泄漏；延迟 1.84 → 70.78 ms/次（含 1 次 embedding），索引 93 条 / 2.0 MB JSON、构建 1.7 s（热）。**结论：检索层有收益但端到端说话人归一对未验、索引为全量 JSON，不进默认配置**，保留为可选能力。
 
 ### P6-03 评测高级关系、事件和事实抽取
 

@@ -116,6 +116,9 @@ class AnalysisService:
         self.repo = repo
         self.pipeline = pipeline
         self.context_builder = context_builder
+        # P6-02：检索模式（structured 默认 / hybrid 需已建索引）与 embedding 模型。
+        self.retrieval_mode = "structured"
+        self.embedding_model = ""
 
     @classmethod
     def build(
@@ -212,6 +215,10 @@ class AnalysisService:
         service.memory_wake_window = v2_int("memory_wake_window", 5)
         service.llm_model = str(settings.get("llm_model", ""))
         service.plan_config = plan_config
+        service.retrieval_mode = str(
+            settings.get("retrieval_mode", "structured") or "structured"
+        ).strip().lower()
+        service.embedding_model = str(settings.get("embedding_model", "") or "")
         return service
 
     # ── 书籍解析 ───────────────────────────────────────────────────
@@ -296,6 +303,7 @@ class AnalysisService:
             active_character_limit=self.active_character_limit,
             wake_window=self.memory_wake_window,
         )
+        semantic = self._semantic_recall(book_id, revision_id, current_plan_id)
 
         if progress_cb:
             self._report_chunk_progress(progress_cb, 0, total, chunks[0])
@@ -344,6 +352,7 @@ class AnalysisService:
                     chapter_index=chunk.chapter_index,
                     chunk_sequence=chunk.sequence,
                 ),
+                semantic=semantic,
             )
             context = self.context_builder.build(
                 chunks,
@@ -416,9 +425,39 @@ class AnalysisService:
             )
         return active
 
+    # ── P6-02：可选向量检索 ──────────────────────────────────────
+    def _semantic_recall(self, book_id, revision_id, plan_id):
+        """混合检索注入点：默认 structured 直接返回 None；索引缺失或不可用也退回结构化。"""
+        if getattr(self, "retrieval_mode", "structured") != "hybrid":
+            return None
+        if not revision_id or not plan_id:
+            return None
+        try:
+            from analysis_pipeline import vector_index
+            from config import get_cache_dir
+
+            model = getattr(self, "embedding_model", "") or vector_index.DEFAULT_MODEL
+            path = vector_index.build_index_path(
+                get_cache_dir(),
+                book_id=book_id,
+                revision_id=revision_id,
+                chunk_plan_id=plan_id,
+                model=model,
+            )
+            index = vector_index.load_cached(path)
+            if index is None:
+                print(f"[retrieval] 混合模式缺少索引，退回结构化: {path}", file=sys.stderr)
+                return None
+            return vector_index.SemanticRecall(
+                index=index, embedder=vector_index.OllamaEmbedder(model=model)
+            )
+        except Exception as exc:  # noqa: BLE001 - 可选增强失败不能影响主流程
+            print(f"[retrieval] 混合检索不可用，退回结构化: {exc}", file=sys.stderr)
+            return None
+
     # ── P6-01：收敛判定 ──────────────────────────────────────────
     def _assemble_context(
-        self, book_id, chunks, index, memory_manager, revision_id, plan_id
+        self, book_id, chunks, index, memory_manager, revision_id, plan_id, semantic=None
     ):
         """组装第 index 块的 (MemorySnapshot, ContextWindow)。纯读，与主循环同一套取数。"""
         chunk = chunks[index]
@@ -436,6 +475,7 @@ class AnalysisService:
                 chapter_index=chunk.chapter_index,
                 chunk_sequence=chunk.sequence,
             ),
+            semantic=semantic,
         )
         context = self.context_builder.build(
             chunks,
@@ -449,12 +489,12 @@ class AnalysisService:
         return memory, context
 
     def _chunk_signature(
-        self, book_id, chunks, index, memory_manager, revision_id, plan_id
+        self, book_id, chunks, index, memory_manager, revision_id, plan_id, semantic=None
     ) -> str | None:
         """第 index 块的输入指纹；判定链路本身出错时返回 None（退回保守传播）。"""
         try:
             _memory, context = self._assemble_context(
-                book_id, chunks, index, memory_manager, revision_id, plan_id
+                book_id, chunks, index, memory_manager, revision_id, plan_id, semantic
             )
             return self.pipeline.prompt_signature(chunks[index], context)
         except Exception as exc:  # noqa: BLE001 - 收敛是优化，失败不能影响重分析
@@ -549,6 +589,7 @@ class AnalysisService:
             active_character_limit=self.active_character_limit,
             wake_window=self.memory_wake_window,
         )
+        semantic = self._semantic_recall(book_id, revision_id, current_plan_id)
         reanalyzed: list[str] = []
         failures: list[str] = []
         target_chunks = [
@@ -582,13 +623,14 @@ class AnalysisService:
                     memory_manager,
                     revision_id,
                     current_plan_id,
+                    semantic,
                 )
                 if probe
                 else None
             )
 
             memory, context = self._assemble_context(
-                book_id, chunks, idx, memory_manager, revision_id, current_plan_id
+                book_id, chunks, idx, memory_manager, revision_id, current_plan_id, semantic
             )
             state = context.narrative_state
             result = self.pipeline.run_chunk(
@@ -614,6 +656,7 @@ class AnalysisService:
                 memory_manager,
                 revision_id,
                 current_plan_id,
+                semantic,
             )
             if after_signature is not None and after_signature == before_signature:
                 # 下游输入一字未变：后面的块按旧结果复用，不再花模型调用。

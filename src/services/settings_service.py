@@ -42,10 +42,13 @@ ENUM_KEYS: dict[str, tuple[str, ...]] = {
     "llm_mode": ("ollama", "cloud"),
     # P6-01：重分析收敛（证明下游输入未变就复用后文结果）。可关闭回到保守传播。
     "reanalysis_convergence": ("on", "off"),
+    # P6-02：检索模式。hybrid 需要先建向量索引，缺索引/embedding 不可用时自动退回结构化。
+    "retrieval_mode": ("structured", "hybrid"),
 }
 TEXT_KEYS: tuple[str, ...] = (
     "llm_endpoint",
     "llm_model",
+    "embedding_model",
     "narrator_voice",
     "ffmpeg_path",
 )

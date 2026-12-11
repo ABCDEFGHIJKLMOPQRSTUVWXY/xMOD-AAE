@@ -68,8 +68,13 @@ class MemoryManager:
         active_characters: list[ActiveCharacter],
         scope: RetrievalScope,
         max_lines: int = _DEFAULT_MAX_LINES,
+        semantic=None,
     ) -> MemorySnapshot:
-        """组装 Active Memory（含 Cold → Wake）。scope 必填。"""
+        """组装 Active Memory（含 Cold → Wake）。scope 必填。
+
+        semantic（P6-02，可选）：给定时改用混合检索——候选集不变，语义命中
+        排到前面并补进注入清单；未给定就是原来的结构化检索。
+        """
         if not isinstance(scope, RetrievalScope):
             raise ScopeError("MemoryManager.retrieve 需要 RetrievalScope（范围必填）")
         if scope.book_id != self.book_id:
@@ -114,7 +119,13 @@ class MemoryManager:
 
         # 最近摘要与必要事实（来源必须仍有效且不超前）
         known_facts = set(state.important_facts or [])
-        for row in self.retrieval.memory_items(scope, limit=50):
+        if semantic is None:
+            memory_rows = self.retrieval.memory_items(scope, limit=50)
+        else:
+            memory_rows = self.retrieval.memory_items_hybrid(
+                scope, semantic=semantic, query_text=chunk.text
+            )
+        for row in memory_rows:
             if row["content"] in known_facts:
                 continue
             if row["item_type"] == "fact":
