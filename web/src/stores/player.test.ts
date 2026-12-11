@@ -114,6 +114,7 @@ describe('player store 播放标识与 ACK', () => {
       0.8,
     )
     expect(store.pending?.playRequestId).toBe('req-1')
+    expect(store.snapshot.pendingPlayRequestId).toBe('req-1')
 
     engineState.hooks!.onStarted({
       sessionId: 's1',
@@ -181,12 +182,25 @@ describe('player store 播放标识与 ACK', () => {
 })
 
 describe('player store 快照恢复', () => {
+  it('follows chapter identity from SSE before the next audio starts', async () => {
+    const store = await freshStore()
+    store.align(snapshot())
+    store.applyEvent('state_changed', {
+      sessionId: 's1', generation: 3, version: 14, playing: true, paused: false,
+      bookId: 'b1', chapterIndex: 1, chapterTitle: '第二章', chunkIndex: 0, totalChunks: 5,
+    })
+    expect(store.snapshot).toMatchObject({
+      chapterIndex: 1, chapterTitle: '第二章', chunkIndex: 0, totalChunks: 5,
+      pendingPlayRequestId: null,
+    })
+  })
+
   it('rebuilds the actual audio from a playing snapshot after reload', async () => {
     const store = await freshStore()
     store.align(snapshot())
     expect(engineState.play).toHaveBeenCalledWith(
       expect.objectContaining({ playRequestId: 'req-1', index: 3, audioChunkId: '' }),
-      '/api/audio/books/b1/chapters/0/chunks/3',
+      '/api/audio/books/b1/chapters/0/chunks/3?playRequestId=req-1',
       1.2,
       0.8,
     )

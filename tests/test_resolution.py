@@ -64,6 +64,18 @@ def test_title_match_uses_recent_context(env):
     assert cid == zhang, "最近说话人是张三 → 师兄应解析为张师兄"
 
 
+def test_exact_alias_collision_uses_context_and_rejects_ties(env):
+    repo, resolver = env
+    li = repo.get_or_create_character("b1", "李耀")
+    zhang = repo.get_or_create_character("b1", "张三")
+    repo.add_alias(li, "小师兄", confidence=0.9)
+    repo.add_alias(zhang, "小师兄", confidence=0.8)
+
+    assert resolver.resolve("小师兄") == (None, "")
+    context = ResolutionContext(recent_speakers=["李耀", "张三"])
+    assert resolver.resolve("小师兄", context=context) == (zhang, "张三")
+
+
 # ── 无依据不建角色 / unresolved 阈值 ───────────────────────────────
 def test_no_basis_no_character_creation(env):
     repo, resolver = env

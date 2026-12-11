@@ -340,7 +340,8 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 - `id="mimo"`、`display_name="MiMo TTS"`、`output_format="wav"`、`requires_api_key=True`；`_API_URL = "https://api.xiaomimimo.com/v1/chat/completions"`，模型 `mimo-v2.5-tts`（内置音色）与 `mimo-v2.5-tts-voicedesign`（音色描述）。
 - `is_available()`：`get_settings("mimo_api_key", "")` 非空。
 - `synthesize(...)`：未配密钥直接返回 `False`；`_request_audio` 按 `voice_params["voice_description"]` 是否有值选择模型与消息结构，返回 base64 解码后的 WAV 字节；失败退避重试；随后写临时 WAV → `wav_to_mp3`（ffmpeg 路径取设置 `ffmpeg_path`）；**转码失败时把临时文件重命名为同键 `.wav` 并返回 `True`**（降级保留 WAV）。
-- `_MIMO_VOICES` 目前只有 `Chloe` 一项（代码注释标明需向官方确认完整列表后补全）。
+- 音色设计模式把描述和正文分别传给 `user` 与 `assistant`，关闭 `optimize_text_preview`，保留原文。旧音色设计缓存会在再次播放时重新合成。
+- 内置音色按官方目录提供 `mimo_default`、`冰糖`、`茉莉`、`苏打`、`白桦`、`Mia`、`Chloe`、`Milo` 和 `Dean`。
 
 ### `src/tts_engine/drivers/__init__.py` — 驱动工厂
 
@@ -413,7 +414,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 
 - `AnalysisJob(kind: "full"|"reanalyze", book_id, segment_ids=[], status="running", current, total, message, error, cancel_event, cancel_requested, result_count)`；`AnalysisJobManager(emit, deps_provider, service_factory=None)`：`start_full(book_id)`、`start_reanalyze(book_id, segment_ids)`（已有 running 任务时抛 `RuntimeError`）、`cancel()`、`status()`，执行在独立 `threading.Thread`。
 - 事件：`analysis_progress{bookId,current,total,message}`、`analysis_status{state,...}`、`analysis_done{bookId,kind}`、`characters_updated{bookId}`、`chapters_changed{bookId}`。
-- 完成回填 `_apply_analysis_results`：跳过已有 `voice_id` 的角色（保留人工选择）、用 `assign_voice` 补空缺（`used_voices` 去重）、`upsert_character_profile`、写结构化 `voice_map`（含 `_narrator_`）、广播 `characters_updated` / `chapters_changed`，并作废同书的播放会话（`book_id` 置空、`chunks` 清空，下次 `/playback/load` 重建）。
+- 完成回填 `_apply_analysis_results`：跳过已有 `voice_id` 的角色（保留人工选择）、用 `assign_voice` 补空缺（`used_voices` 去重）、`upsert_character_profile`、写结构化 `voice_map`（含 `_narrator_`）、广播 `characters_updated` / `chapters_changed`，并让同书的播放会话**就地重建计划**（`PlaybackSession.invalidate_plan`：保留书/章/句序号，按新音色重建 `chunks`）后广播 `playback_plan_invalidated`；**不卸载会话**——`unload()` 会让前端本地快照仍报 `loaded=true`，下一次点击定位直接 400「chunk 越界」。
 - 模块级 `get_manager()` / `reset_manager()`。
 
 ### `src/server/preloader.py` — 服务端预载转发
@@ -427,7 +428,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 
 ### `src/server/run.py` — Web 版入口
 
-- `_pick_free_port() -> int`（bind 端口 0 取实际端口）、`_probe_ready(url, token, timeout=30.0) -> bool`、`_open_browser_soon(url, token)`、`main(argv=None) -> int`。
+- `_pick_free_port() -> int`（bind 端口 0 取实际端口）、`_probe_ready(url, token, timeout=30.0) -> bool`、`_health_url(url) -> str`（去掉查询串与末尾斜杠，避免拼出 `//api/health`）、`_open_browser_soon(url, token)`、`main(argv=None) -> int`。
 - `main` 的参数只有 `--port`（0=自动）、`--no-browser`、`--token`；之后 `set_config` → `create_app` → 组装 `http://127.0.0.1:<port>/?token=<token>` → 自动开浏览器或把地址打到 stderr → `uvicorn.run`。**模块 docstring 提到的 `--db` 参数并不存在**。
 
 ### `src/server/endpoints/` — 8 组路由
@@ -439,7 +440,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 | `books.py` | `/api/books` | `GET ""`（列表，position 拆成 `chapterIndex`/`chunkIndex`）、`POST /import`（multipart，仅 `.txt`，空文件 400，写入 `books/<uuid>.txt`）、`GET /{book_id}`、`PUT /{book_id}/position`、`DELETE /{book_id}`（停同书会话、删文件与记录） |
 | `chapters.py` | `/api/books` | `GET /{book_id}/chapters`（列表 + 当前 `chapterIndex`）、`GET /{book_id}/chapters/{chapter_index}`（章节视图，`Path(ge=0)`） |
 | `characters.py` | `/api` | `GET /books/{book_id}/characters`、`PUT /books/{book_id}/characters/{character_id}/voice`（写库 + 播放中则停播）、`POST /books/{book_id}/segments/{segment_id}/speaker`（`mode=character/new/clear`，写 `speaker_source='manual'`，随后广播 `characters_updated` + `chapters_changed`） |
-| `playback.py` | `/api` | `POST /playback/{load,play,pause,stop,next,prev,seek,speed,volume}`、`POST /playback/ack/{chunk-started,chunk-ended,audio-error}`、`GET /playback/state`、`GET /audio/books/{book_id}/chapters/{chapter_index}/chunks/{index}`（未就绪回 404 `{"pending": true}`，按扩展名给 media type） |
+| `playback.py` | `/api` | `POST /playback/{load,play,pause,stop,next,prev,seek,speed,volume}`、`POST /playback/ack/{chunk-started,chunk-ended,audio-error}`、`GET /playback/state`、`GET /audio/books/{book_id}/chapters/{chapter_index}/chunks/{index}`（未就绪回 404 `{"pending": true}`，按扩展名给 media type）；`seek` 在会话未装载章节时回 409「未加载章节」，只有真正越界才回 400，且消息带 `index` 与本章句数 |
 | `analysis.py` | `/api/analysis` | `POST /start`、`POST /reanalyze`（`segmentIds` 空 → 400）、`POST /cancel`、`GET /status`；已有 running 任务时 409 |
 | `settings.py` | `/api/settings` | `GET ""`（密钥永不明文：回空串 + `has_mimo_api_key`/`has_llm_api_key`）、`PUT ""`（空值=清除密钥；`tts_driver` 变更时重配会话并停播；广播 `settings_changed`）、`POST /llm/test`（`ollama` 探测 `localhost:11434/api/tags`；`cloud` 发一次 `max_tokens=1` 的 chat 请求，404 时给「需要完整 /chat/completions 地址」提示） |
 | `voices.py` | `/api/voices` | `GET ""`（当前驱动 + 各驱动 `{id, voiceCount, defaultNarratorVoice}`）、`GET /{driver_id}`（该驱动 `voices`） |
@@ -502,6 +503,7 @@ V2 之后本模块只保留三件事：`CharacterProfile` 数据类、底层调�
 
 - `captureToken()`：首次加载吸收 URL 上的 `?token=`，存入 `localStorage['xmod-aae.token']`，并用 `history.replaceState` 从地址栏抹掉（**为什么**：token 是一次性访问凭据，留在地址栏会进历史记录/截图）。
 - `getToken()`、`class ApiError extends Error {status}`、`apiGet` / `apiPost` / `apiPut` / `apiDelete` / `apiUpload`（统一在 `/api` 前缀、带 `X-Auth-Token`、非 `FormData` 请求体自动加 JSON 头、错误时优先取响应体的 `detail`）。
+- `withToken(url)`：给媒体 URL 补 `token` + `contract` 两个**查询参数**（`<audio src>` 发不出自定义请求头）。缺 `contract` 时版本守卫直接 409，浏览器只报「Failed to load because no supported source was found」——试听与正文播放会全部无声。
 
 ### `web/src/api/sse.ts` — SSE 接入
 

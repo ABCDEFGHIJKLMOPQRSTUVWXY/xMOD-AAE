@@ -70,13 +70,20 @@ def test_reanalyze_single_segment_overrides(env, monkeypatch):
     gt_by_text["嗯，我回来了。"] = wrong
     _scripted_post(monkeypatch, gt_by_text)
 
-    reanalyzed = service.reanalyze_range(book_id, segment_ids=[seg_id])
+    progress = []
+    reanalyzed = service.reanalyze_range(
+        book_id, segment_ids=[seg_id],
+        progress_cb=lambda current, total, _message: progress.append((current, total)),
+    )
     expected_chunk = _chunk_id_of_segment(service, repo, book_id, target)
     # §25 范围传播：命中块及其之后的所有块都重跑（后文上下文依赖前文归属）。
     assert expected_chunk in reanalyzed, "目标段所在 chunk 必须被重分析"
     assert len(reanalyzed) > 1, "重分析应按时序向后传播，而非只跑命中块"
     assert reanalyzed[0] == expected_chunk, "应从最早的命中块开始"
     assert len(reanalyzed) == len(set(reanalyzed)), "不应重复重分析同一 chunk"
+    assert progress == [(0, 0)] + [
+        (completed, len(reanalyzed)) for completed in range(len(reanalyzed) + 1)
+    ]
 
     updated = _seg_text(repo, book_id, "嗯，我回来了。")
     assert name_by_id[updated["speaker_id"]] == "张三", "单段重分析应覆盖旧结果"
@@ -202,6 +209,8 @@ def test_reanalyze_llm_failure_does_not_blank_attribution(env, monkeypatch):
         if s["speaker_id"] is not None
     }
     assert after == before, "LLM 失败的重分析不得清空既有归属"
+    assert service.last_run_summary["failed"] > 0
+    assert service.last_run_summary["processed"] == 0
 
 
 def test_reanalyze_appends_result_and_refreshes_projection(env, monkeypatch):

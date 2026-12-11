@@ -68,6 +68,15 @@ beforeEach(() => {
 })
 
 describe('SettingsPage', () => {
+  it('saves a value entered into a numeric settings input', async () => {
+    const wrapper = mounts()
+    await flushPromises()
+    await wrapper.get('#default-speed').setValue('1.1')
+    await wrapper.findAll('button').find((button) => button.text().includes('保存修改'))!.trigger('click')
+    await flushPromises()
+    expect(settingsStub.save).toHaveBeenCalledWith({ default_speed: 1.1 })
+  })
+
   it('submits only changed keys and clears the typed secret afterwards', async () => {
     const wrapper = mounts()
     await flushPromises()

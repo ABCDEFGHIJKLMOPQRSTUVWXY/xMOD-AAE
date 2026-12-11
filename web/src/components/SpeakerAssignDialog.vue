@@ -78,8 +78,8 @@ function confirm() {
   place-items: center;
 }
 .dialog {
-  width: 340px;
-  max-height: 70vh;
+  width: min(380px, calc(100% - 24px));
+  max-height: 70dvh;
   display: flex;
   flex-direction: column;
   background: #fff;

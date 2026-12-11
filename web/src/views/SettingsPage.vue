@@ -6,7 +6,7 @@
 // - 密钥三态：留空=保留、填写=设置、点「清除」=提交空串；保存成功后表单里的
 //   明文立即清空，并回读服务端的遮蔽视图（Pinia 不留明文）；
 // - 保存失败/部分被拒时**不显示成功**，逐键给出原因。
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { describeError } from '../app/errors'
 import type { ErrorInfo } from '../app/errors'
 import { withToken } from '../api/client'
@@ -25,6 +25,7 @@ import {
   validateSettings,
 } from '../app/settingsForm'
 import type { PatchInput } from '../app/settingsForm'
+import { MIMO_DEFAULT_VOICE, MIMO_DRIVER, voiceDescription, withVoiceDescription } from '../app/mimoVoice'
 import StateView from '../components/StateView.vue'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
@@ -48,7 +49,29 @@ const cache = ref<CacheInfo | null>(null)
 const cacheBusy = ref(false)
 const previewing = ref(false)
 const narratorVoices = ref<VoiceInfo[]>([])
+const defaultNarratorVoice = ref('')
 let previewEl: HTMLAudioElement | null = null
+
+const narratorDriver = computed(() => form.narrator_driver || form.tts_driver || settings.currentDriver)
+const narratorParams = computed<Record<string, unknown> | null | undefined>(() => {
+  if (!voiceParamsText.value.trim()) return null
+  try {
+    const params: unknown = JSON.parse(voiceParamsText.value)
+    if (params && typeof params === 'object' && !Array.isArray(params)) return params as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+})
+const narratorDescription = computed({
+  get: () => voiceDescription(narratorParams.value),
+  set: (description: string) => {
+    if (narratorParams.value === undefined) return
+    const params = description.length
+      ? { ...narratorParams.value, voice_description: description }
+      : withVoiceDescription(narratorParams.value, '')
+    voiceParamsText.value = params ? JSON.stringify(params, null, 2) : ''
+  },
+})
 
 const firstRun = computed(
   () => !settings.hasLlmKey && !settings.hasMimoKey && !settings.values.llm_endpoint,
@@ -116,22 +139,29 @@ function resetFormFromStore(): void {
 }
 
 async function loadNarratorVoices(): Promise<void> {
-  const driver = form.narrator_driver || settings.currentDriver
+  const driver = narratorDriver.value
   if (!driver) return
   try {
     const response = await settings.driverVoices(driver)
+    if (narratorDriver.value !== driver) return
     narratorVoices.value = response.voices
+    defaultNarratorVoice.value = response.defaultNarratorVoice
   } catch {
+    if (narratorDriver.value !== driver) return
     narratorVoices.value = []
+    defaultNarratorVoice.value = ''
   }
 }
 
-watch(
-  () => form.narrator_driver,
-  () => {
-    void loadNarratorVoices()
-  },
-)
+watch(narratorDriver, () => {
+  if (!loading.value) void loadNarratorVoices()
+})
+
+function resetNarratorVoice(): void {
+  form.narrator_voice = ''
+  defaultNarratorVoice.value = ''
+  narratorVoices.value = []
+}
 
 watch(
   () => settings.stale,
@@ -221,7 +251,11 @@ async function clearCache(): Promise<void> {
 }
 
 async function previewVoice(): Promise<void> {
-  const voiceId = form.narrator_voice
+  if (narratorParams.value === undefined) {
+    ui.notify('warning', '请将旁白音色参数改为合法的 JSON 对象')
+    return
+  }
+  const voiceId = form.narrator_voice || defaultNarratorVoice.value || (narratorDriver.value === MIMO_DRIVER ? MIMO_DEFAULT_VOICE : '')
   if (!voiceId) {
     ui.notify('warning', '请先选择旁白音色')
     return
@@ -231,7 +265,8 @@ async function previewVoice(): Promise<void> {
     const result = await settings.previewVoice({
       text: '旁白音色试听：风声穿过长廊，灯影轻轻摇晃。',
       voiceId,
-      driver: form.narrator_driver || undefined,
+      driver: narratorDriver.value || undefined,
+      voiceParams: narratorParams.value,
     })
     if (previewEl) previewEl.pause()
     previewEl = new Audio(withToken(result.url))
@@ -250,6 +285,7 @@ async function previewVoice(): Promise<void> {
 onMounted(() => {
   void loadAll()
 })
+onBeforeUnmount(() => previewEl?.pause())
 </script>
 
 <template>
@@ -331,7 +367,7 @@ onMounted(() => {
         <h2>语音（TTS）</h2>
         <div class="row">
           <label for="tts-driver">TTS 驱动</label>
-          <select id="tts-driver" v-model="form.tts_driver">
+          <select id="tts-driver" v-model="form.tts_driver" @change="!form.narrator_driver && resetNarratorVoice()">
             <option v-for="driver in settings.drivers" :key="driver.id" :value="driver.id">
               {{ driver.id }}（{{ driver.voiceCount }} 个音色）
             </option>
@@ -339,7 +375,7 @@ onMounted(() => {
         </div>
         <div class="row">
           <label for="narrator-driver">旁白驱动</label>
-          <select id="narrator-driver" v-model="form.narrator_driver">
+          <select id="narrator-driver" v-model="form.narrator_driver" @change="resetNarratorVoice">
             <option value="">跟随 TTS 驱动</option>
             <option v-for="driver in settings.drivers" :key="driver.id" :value="driver.id">
               {{ driver.id }}
@@ -350,6 +386,9 @@ onMounted(() => {
           <label for="narrator-voice">旁白音色</label>
           <select id="narrator-voice" v-model="form.narrator_voice">
             <option value="">未选择（使用驱动默认）</option>
+            <option v-if="form.narrator_voice && !narratorVoices.some((voice) => voice.name === form.narrator_voice)" :value="form.narrator_voice">
+              {{ form.narrator_voice }}
+            </option>
             <option v-for="voice in narratorVoices" :key="voice.name" :value="voice.name">
               {{ voice.name }}{{ voice.gender ? ` · ${voice.gender}` : '' }}
             </option>
@@ -357,6 +396,13 @@ onMounted(() => {
           <button type="button" :disabled="previewing" @click="previewVoice">
             {{ previewing ? '合成中…' : '试听' }}
           </button>
+        </div>
+        <div v-if="narratorDriver === MIMO_DRIVER" class="row column">
+          <label for="narrator-description">MiMo 旁白音色描述</label>
+          <textarea id="narrator-description" v-model="narratorDescription" rows="3"
+            :disabled="narratorParams === undefined" aria-describedby="narrator-description-hint"
+            placeholder="例如，声音沉稳清亮，语速适中，像在讲故事" />
+          <span id="narrator-description-hint" class="hint">填写后使用 MiMo 音色设计；留空时使用所选预设或默认音色。</span>
         </div>
         <div class="row">
           <label for="mimo-key">MiMo 密钥</label>
@@ -449,14 +495,16 @@ onMounted(() => {
 
 <style scoped>
 .settings-page {
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 18px 20px 60px;
+  padding: 22px clamp(12px, 3vw, 26px) 48px;
 }
 .page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 10px;
 }
 h1 {
@@ -470,7 +518,7 @@ h1 {
 }
 .dirty {
   font-size: 12px;
-  color: #d08c30;
+  color: var(--warning);
 }
 .first-run {
   border: 1px solid rgba(24, 160, 88, 0.45);
@@ -482,10 +530,11 @@ h1 {
   margin-bottom: 14px;
 }
 .card {
-  border: 1px solid rgba(128, 128, 128, 0.28);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
   margin-bottom: 14px;
+  background: var(--surface);
 }
 .card h2 {
   font-size: 15px;
@@ -503,9 +552,9 @@ h1 {
   align-items: stretch;
 }
 .row label {
-  width: 130px;
+  min-width: 130px;
   font-size: 13px;
-  color: #555;
+  color: var(--muted);
   flex: none;
 }
 .row input,
@@ -513,7 +562,8 @@ h1 {
 .row textarea {
   padding: 5px 8px;
   font-size: 13px;
-  min-width: 240px;
+  width: min(100%, 340px);
+  min-width: 0;
   box-sizing: border-box;
 }
 .row input[type='checkbox'] {
@@ -522,17 +572,19 @@ h1 {
 }
 .row label.inline {
   width: auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #d03050;
+  color: var(--danger);
 }
+.row.column textarea { width: 100%; resize: vertical; }
 .hint {
   font-size: 12px;
-  color: #999;
+  color: var(--muted);
 }
 .hint.path {
-  max-width: 420px;
+  max-width: min(100%, 420px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

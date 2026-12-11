@@ -3,7 +3,7 @@
 // 行为对照 Qt：单击章节停播换章、双击播放；正文点击定位 chunk；
 // 右键「重新分析此处」重分析整段对白、「指定角色…」打开对话框；
 // 离开/停播/换章时持久化位置。
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { describeError } from '../app/errors'
 import type { ErrorInfo } from '../app/errors'
 import { withToken } from '../api/client'
@@ -16,6 +16,7 @@ import { usePlayerStore } from '../stores/player'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import CharacterEditDialog from '../components/CharacterEditDialog.vue'
+import AnalysisProgress from '../components/AnalysisProgress.vue'
 import CharacterPanel from '../components/CharacterPanel.vue'
 import MappingPendingPanel from '../components/MappingPendingPanel.vue'
 import StateView from '../components/StateView.vue'
@@ -32,9 +33,16 @@ const analysis = useAnalysisStore()
 const settings = useSettingsStore()
 const ui = useUiStore()
 let previewEl: HTMLAudioElement | null = null
+let chapterRequest = 0
 
 const assignSegment = ref<string | null>(null)
 const chapterError = ref<ErrorInfo | null>(null)
+const narrowPane = ref<'left' | 'center' | 'right'>('center')
+const narrowPanes = [
+  { id: 'left', label: '目录' },
+  { id: 'center', label: '正文' },
+  { id: 'right', label: '角色' },
+] as const
 
 // ── P4-05 定位与来源 ────────────────────────────────────────────
 const locateText = ref('')
@@ -46,8 +54,11 @@ const resumeChunkIndex = ref<number | null>(null)
 const pendingLocate = ref<{ locator: SegmentLocator; revisionId: string | null } | null>(null)
 
 const chapters = computed(() => bookStore.chapters?.chapters ?? [])
-const view = computed(() => bookStore.view)
+const view = computed(() => bookStore.view?.bookId === bookStore.currentBookId ? bookStore.view : null)
 const currentBook = computed(() => bookStore.currentBook)
+const analysisForBook = computed(() =>
+  analysis.running && analysis.status?.bookId === bookStore.currentBookId ? analysis.status : null,
+)
 
 function clearLocated(): void {
   located.value = null
@@ -91,6 +102,7 @@ function applyPendingLocate(): void {
   }
   located.value = range
   locatedRevisionId.value = chapterView.revisionId
+  narrowPane.value = 'center'
   const chunk = chunkForSegment(chapterView, request.locator)
   if (chunk) {
     ui.notify('info', `已定位到第 ${chunk.index + 1} 句（段落 ${range.paraIndex + 1}）`)
@@ -118,7 +130,7 @@ async function locateSegment(): Promise<void> {
 }
 
 watch(
-  () => `${bookStore.view?.revisionId ?? ''}:${bookStore.view?.chapterIndex ?? -1}`,
+  () => `${bookStore.view?.bookId ?? ''}:${bookStore.view?.revisionId ?? ''}:${bookStore.view?.chapterIndex ?? -1}`,
   () => {
     void ensurePlaybackLoaded().catch(() => undefined)
   },
@@ -172,32 +184,37 @@ async function persistPosition(chapterIndex: number, chunkIndex: number) {
   await bookStore.savePosition(chapterIndex, chunkIndex).catch(() => undefined)
 }
 
-function onSelectChapter(index: number) {
-  // 单击：停播 + 记录位置 + 加载章节视图（Qt 语义）；失败不静默。
+async function onSelectChapter(index: number) {
+  const request = ++chapterRequest
   chapterError.value = null
+  narrowPane.value = 'center'
   clearLocated()
-  void player.stop().catch(() => undefined)
-  void bookStore
-    .selectChapter(index)
-    .then(() => persistPosition(index, 0))
-    .catch((error) => {
-      chapterError.value = describeError(error)
-      ui.reportError(error, '加载章节失败')
-    })
+  try {
+    if (!player.observing) await player.stop()
+    if (request !== chapterRequest) return
+    await bookStore.selectChapter(index)
+    if (request === chapterRequest) await persistPosition(index, 0)
+  } catch (error) {
+    if (request !== chapterRequest) return
+    chapterError.value = describeError(error)
+    ui.reportError(error, '加载章节失败')
+  }
 }
 
 function onDoubleSelectChapter(index: number) {
   // 双击：加载并开播（进度经 ack chunk_started 持久化）
+  const request = ++chapterRequest
   clearLocated()
+  narrowPane.value = 'center'
   void bookStore.selectChapter(index, true).then(() => {
-    if (bookStore.currentBookId) {
+    if (request === chapterRequest && bookStore.currentBookId) {
       void player.play(bookStore.currentBookId, index)
     }
-  })
+  }).catch((error) => ui.reportError(error, '加载章节失败'))
 }
 
 /** 确保播放会话装载在当前书/章（只装载，不自动出声），控制条与点击定位才有意义。 */
-async function ensurePlaybackLoaded(): Promise<void> {
+async function ensurePlaybackLoaded(forSeek = false): Promise<void> {
   const chapterView = view.value
   const bookId = bookStore.currentBookId
   if (!chapterView || !bookId) return
@@ -206,14 +223,19 @@ async function ensurePlaybackLoaded(): Promise<void> {
   const snapshot = player.snapshot
   if (snapshot.loaded && snapshot.bookId === bookId) {
     // 正在播放/暂停中：保留会话原章，让阅读视图跟随服务端章节，绝不重载覆盖。
-    if (snapshot.playing) return
+    if (snapshot.playing && !forSeek) return
     if (snapshot.chapterIndex === chapterView.chapterIndex) return
   }
   await player.load(bookId, chapterView.chapterIndex)
 }
 
 async function onSeekChunk(chunkIndex: number) {
-  await ensurePlaybackLoaded()
+  const chapter = view.value
+  if (!chapter || player.observing) return
+  await ensurePlaybackLoaded(true)
+  const snapshot = player.snapshot
+  if (view.value !== chapter || !snapshot.loaded || snapshot.bookId !== chapter.bookId ||
+    snapshot.chapterIndex !== chapter.chapterIndex) return
   await player.seek(chunkIndex)
 }
 
@@ -239,6 +261,7 @@ function onReanalyze(paraIndex: number) {
   if (ids.length === 0) return
   if (bookStore.currentBookId) {
     void analysis.reanalyze(bookStore.currentBookId, ids)
+      .catch((error) => ui.reportError(error, '提交重分析失败'))
   }
 }
 
@@ -288,6 +311,7 @@ async function onSaveCharacter(payload: {
   name: string
   driver: string
   voiceId: string
+  voiceParams?: Record<string, unknown> | null
 }): Promise<void> {
   const character = editingCharacter.value
   if (!character) return
@@ -297,11 +321,13 @@ async function onSaveCharacter(payload: {
     if (payload.name !== character.name) {
       updated = await bookStore.renameCharacter(character.id, payload.name)
     }
+    const params = payload.voiceParams === undefined ? character.voice_params ?? null : payload.voiceParams
     if (
       payload.voiceId &&
-      (payload.voiceId !== updated.voice_id || payload.driver !== updated.driver)
+      (payload.voiceId !== character.voice_id || payload.driver !== character.driver ||
+        JSON.stringify(params) !== JSON.stringify(character.voice_params ?? null))
     ) {
-      await bookStore.updateCharacterVoice(updated.id, payload.driver, payload.voiceId)
+      await bookStore.updateCharacterVoice(updated.id, payload.driver, payload.voiceId, params)
     }
     ui.notify('success', `已更新角色：${payload.name}`)
   } catch (error) {
@@ -319,6 +345,7 @@ async function onPreviewCharacter(character: Character): Promise<void> {
       text: `这是${character.name}的试听。`,
       voiceId: character.voice_id,
       driver: character.driver || undefined,
+      ...(character.voice_params ? { voiceParams: character.voice_params } : {}),
     })
     if (previewEl) previewEl.pause()
     previewEl = new Audio(withToken(result.url))
@@ -437,8 +464,10 @@ onMounted(() => {
     void settings.loadVoices().catch(() => undefined)
   }
 })
+onBeforeUnmount(() => previewEl?.pause())
 
 async function onBack() {
+  chapterRequest += 1
   const ch = bookStore.viewChapterIndex >= 0 ? bookStore.viewChapterIndex : 0
   await player.stop().catch(() => undefined)
   await persistPosition(ch, currentChunkIndex())
@@ -450,41 +479,45 @@ async function onBack() {
 <template>
   <div class="reader-page">
     <header class="reader-header">
-      <button @click="onBack">← 返回书架</button>
-      <span class="book-title">{{ bookStore.currentBook?.title }}</span>
-      <span v-if="view" class="chapter-label">{{ view.title }}</span>
-      <span v-if="view" class="revision-chip">
-        {{ view.revisionKind === 'canonical' ? '规范修订' : '旧修订' }}
-      </span>
-      <span class="spacer" />
-      <span class="locate-box">
-        <input
-          v-model="locateText"
-          class="locate-input"
-          placeholder="定位片段 ch0:p3:s1"
-          title="按片段 ID 精确定位（章节:段落:第几个对白）"
-          @keyup.enter="locateSegment"
-        />
-        <button type="button" class="locate-button" @click="locateSegment">定位</button>
-      </span>
-      <span
-        v-if="resumeChunkIndex !== null && view && currentBook && view.chapterIndex === currentBook.chapterIndex"
-        class="resume-hint"
-      >
-        上次读到第 {{ resumeChunkIndex + 1 }} 句
-      </span>
-      <button
-        v-if="view"
-        class="reanalyze-chapter"
-        type="button"
-        :disabled="analysis.running"
-        title="只重跑本章对白，不重跑全书"
-        @click="onReanalyzeChapter"
-      >
-        {{ analysis.running ? '分析进行中…' : '重新分析本章' }}
-      </button>
-      <span v-if="player.bufferingIndex !== null" class="hint">合成中…</span>
+      <div class="reader-identity">
+        <button class="back" type="button" @click="onBack">← 返回书架</button>
+        <div class="reader-heading">
+          <strong class="book-title" :title="currentBook?.title">{{ currentBook?.title }}</strong>
+          <div class="chapter-meta" v-if="view">
+            <span class="chapter-label">{{ view.title }}</span>
+            <span class="revision-chip">{{ view.revisionKind === 'canonical' ? '规范修订' : '旧修订' }}</span>
+            <span v-if="resumeChunkIndex !== null" class="resume-hint">上次读到第 {{ resumeChunkIndex + 1 }} 句</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="view" class="reader-actions">
+        <div class="locate-box">
+          <input
+            v-model="locateText"
+            class="locate-input"
+            aria-label="片段 ID"
+            placeholder="定位片段 ch0:p3:s1"
+            title="按片段 ID 精确定位（章节:段落:第几个对白）"
+            @keyup.enter="locateSegment"
+          />
+          <button type="button" class="locate-button" @click="locateSegment">定位</button>
+        </div>
+        <button
+          class="reanalyze-chapter"
+          type="button"
+          :disabled="analysis.running"
+          @click="onReanalyzeChapter"
+        >
+          重新分析本章
+        </button>
+      </div>
     </header>
+    <AnalysisProgress v-if="analysisForBook" class="reader-progress" :status="analysisForBook" />
+    <div v-if="view && !chapterError" class="reader-panes" role="group" aria-label="阅读面板">
+      <button v-for="pane in narrowPanes" :key="pane.id" type="button"
+        :aria-pressed="narrowPane === pane.id" @click="narrowPane = pane.id"
+      >{{ pane.label }}</button>
+    </div>
     <StateView
       v-if="chapterError"
       phase="error"
@@ -492,7 +525,7 @@ async function onBack() {
       @retry="onSelectChapter(bookStore.viewChapterIndex)"
     />
     <div v-else-if="!view" class="loading">加载中…</div>
-    <Splitter v-else storage-key="reader" :left-width="180" :right-width="280">
+    <Splitter v-else storage-key="reader" :left-width="198" :right-width="300" :narrow-pane="narrowPane">
       <template #left>
         <ChapterList
           :items="chapters"
@@ -552,68 +585,68 @@ async function onBack() {
 
 <style scoped>
 .reader-page {
-  height: 100vh;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .reader-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 10px clamp(12px, 2.5vw, 28px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
-.book-title {
-  font-weight: 700;
-}
-.chapter-label {
-  color: #555;
-  font-size: 13px;
-}
+.reader-identity, .reader-actions, .chapter-meta { display: flex; align-items: center; gap: 8px; }
+.reader-identity { flex: 1; min-width: 0; }
+.reader-heading { min-width: 0; }
+.book-title, .chapter-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chapter-meta { color: var(--muted); font-size: 12px; }
+.chapter-label { min-width: 0; }
 .revision-chip {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 9px;
-  color: #2080f0;
-  background: rgba(32, 128, 240, 0.12);
-}
-.spacer {
-  flex: 1;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .locate-box {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 .locate-input {
-  width: 150px;
+  width: 126px;
+  min-width: 0;
   font-size: 12px;
-  padding: 3px 6px;
+  padding: 6px 8px;
 }
-.locate-button {
+.reader-header button, .reader-panes button {
   font-size: 12px;
-  padding: 3px 8px;
-  cursor: pointer;
+  flex: none;
+  min-height: 30px;
+  padding: 4px 8px;
 }
 .resume-hint {
-  font-size: 12px;
-  color: #a86a10;
+  color: var(--warning);
+  white-space: nowrap;
 }
-.reanalyze-chapter {
-  font-size: 12px;
-  padding: 3px 10px;
-  cursor: pointer;
+.reader-progress {
+  flex: none;
+  padding: 8px clamp(12px, 2.5vw, 28px);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
 }
-.hint {
-  color: #d08c30;
-  font-size: 13px;
-  margin-left: 8px;
-}
+.reader-panes { display: none; }
 .loading {
   flex: 1;
   display: grid;
   place-items: center;
-  color: #999;
+  color: var(--muted);
 }
 .reader-page :deep(.splitter) {
   flex: 1;
@@ -629,5 +662,24 @@ async function onBack() {
 }
 .right-column :deep(.mapping-panel) {
   flex: 1 1 45%;
+}
+@media (max-width: 820px) {
+  .reader-panes {
+    display: flex;
+    gap: 6px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .reader-panes button { flex: 1; }
+  .reader-panes button[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    font-weight: 650;
+  }
+}
+@media (max-width: 600px) {
+  .reader-identity { flex-basis: 100%; }
+  .reader-actions { width: 100%; justify-content: space-between; }
 }
 </style>

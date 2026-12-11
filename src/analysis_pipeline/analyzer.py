@@ -13,20 +13,20 @@ from typing import Any, Callable
 
 from analysis_pipeline.models import ContextWindow
 
-PROMPT_VERSION = "speaker-v1.0"
-ANALYZER_VERSION = "0.1"
+PROMPT_VERSION = "speaker-v1.1"
+ANALYZER_VERSION = "0.2"
 
 _SYSTEM_PROMPT = """你是文学分析助手。给定一段小说文本与上下文，输出结构化 JSON 分析结果。
 规则：
-1. 文本中的【对话N】...【/对话】标记对白位置；每段对白的 segment_id 由程序在【对白清单】中提供，禁止发明或修改 segment_id，禁止输出清单外的 segment_id。
-2. speaker_id 使用 char_xxx 展示 ID；speaker_name 必须是人名或称呼，禁止输出"他/她/它"等代词作为 speaker_name；不确定时输出最可能的人名。
+1. 文本中的【对话N】...【/对话】标记对白位置。对【对白清单】给出的每个 segment_id 恰好输出一条归属，照抄 ID，不添加清单外的 ID。
+2. 结合对白前后的说话动作、对话轮次和人工修正判断说话人，区分说话人与被称呼的人。已知角色用【活跃角色】中给出且对应同一人的 speaker_id 和正式名。其他角色的 speaker_id 留空；证据不足时 speaker_name 写“未知”并降低置信度，禁止用“他/她/它”等代词或猜测人名。
 3. confidence 取值 0.0 到 1.0。
 4. 只输出一个 JSON 对象，禁止输出任何其他文字、解释、markdown 代码块或原文。
-5. 若提示词出现【已知对白归属】（人工修正），其中的 segment_id 必须严格保持其指定的 speaker_id/speaker_name，禁止更改；并以此为基准推断相邻对白的说话人，保持全书一致。
+5. 若有【已知对白归属】（人工修正），保持该 segment_id 的指定说话人，再用这些归属辅助判断相邻对白。人工修正只适用于明确列出的对白。
 
 严格输出格式：
 {"block_summary": "本块核心事件摘要",
- "scenes": [{"summary": "场景摘要", "location": "地点", "time_context": "时间", "confidence": 0.85, "characters": ["char_001"]}],
+ "scenes": [{"summary": "场景摘要", "location": "地点", "time_context": "时间", "confidence": 0.85, "characters": ["角色名"]}],
  "dialogues": [{"segment_id": "ch0:p2:s1", "speaker_id": "char_003", "speaker_name": "张三", "confidence": 0.94, "tone": "平静"}],
  "new_characters": [{"name": "新角色名", "aliases": ["称呼"], "role_type": "主角/配角/龙套/未知", "description": "一句话描述"}],
  "character_updates": [{"name": "角色名", "speaking_style": "风格", "summary": "描述", "role_type": "主角/配角/龙套/未知"}],
@@ -52,9 +52,7 @@ def build_analysis_prompt(
     if context.next_text:
         parts.append(f"【后文】\n{context.next_text}")
     if context.active_characters:
-        names = "、".join(
-            f"{c.name}({c.role_type})" for c in context.active_characters
-        )
+        names = "、".join(c.prompt_label for c in context.active_characters)
         parts.append(f"【活跃角色】\n{names}")
     if context.active_scene:
         scene = context.active_scene
@@ -74,18 +72,16 @@ def build_analysis_prompt(
     if context.retrieved_memory:
         parts.append("【记忆】\n" + "\n".join(context.retrieved_memory))
 
-    # 【对白清单】必须是提示词的最后一段：测试/自纠错路径按
-    # "【对白清单】" 到结尾解析映射，人工归属段插在它之前。
-    mapping_lines = [
-        f"【对话{n}】→ segment_id: {seg['segment_id']}"
-        for n, seg in enumerate(segment_list, start=1)
-    ]
-    parts.append("【对白清单】（segment_id 仅可使用以下值）\n" + "\n".join(mapping_lines))
     if context.manual_attributions:
         parts.append(
             "【已知对白归属】（人工修正，必须保持，禁止更改以下 segment_id 的说话人）\n"
             + "\n".join(context.manual_attributions)
         )
+    mapping_lines = [
+        f"【对话{n}】→ segment_id: {seg['segment_id']}"
+        for n, seg in enumerate(segment_list, start=1)
+    ]
+    parts.append("【对白清单】（segment_id 仅可使用以下值）\n" + "\n".join(mapping_lines))
     return "\n\n".join(parts)
 
 
@@ -211,8 +207,8 @@ class Analyzer:
             dialogues.append(
                 {
                     "segment_id": segment_id,
-                    "speaker_id": str(item.get("speaker_id", "")),
-                    "speaker_name": str(item.get("speaker_name", "")),
+                    "speaker_id": str(item.get("speaker_id") or "").strip(),
+                    "speaker_name": str(item.get("speaker_name") or "").strip(),
                     "confidence": _as_float(item.get("confidence")),
                     "tone": str(item.get("tone", "")),
                     "text": str(item.get("text", "")),
@@ -240,8 +236,8 @@ class Analyzer:
             if isinstance(item, dict) and item.get("name"):
                 new_characters.append(
                     {
-                        "name": str(item["name"]),
-                        "aliases": [str(a) for a in item.get("aliases", []) or []],
+                        "name": str(item["name"]).strip(),
+                        "aliases": [a.strip() for a in item.get("aliases", []) or [] if isinstance(a, str)],
                         "role_type": str(item.get("role_type", "未知")),
                         "description": str(item.get("description", "")),
                     }

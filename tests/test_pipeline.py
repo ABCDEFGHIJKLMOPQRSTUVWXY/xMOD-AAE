@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from analysis_pipeline.models import AnalysisResult, NewCharacter, SpeakerAssignment
+from analysis_pipeline.models import NewCharacter
 from analysis_pipeline.resolution import CharacterResolver
 from character_engine.character_store import CharacterStore
 from services.analysis_service import AnalysisService
@@ -241,29 +241,18 @@ def test_recent_speakers_returns_prior_chunk_speakers(env):
     assert checked >= 1, "前序 chunk 至少应有一个返回真实说话人"
 
 
-def test_recent_speakers_skips_current_chunk(env):
-    """S2 补充：当前 chunk 自身的结果不应被当作「前序说话人」。"""
+def test_recent_speakers_excludes_current_and_future_chunks(env):
     store, repo, service, book_id = env
     service.analyze_book(book_id)
     chunks = service.pipeline.build_chunks(book_id)
     chunk = chunks[1]
 
-    # 追加一条「前序」结果（id 最大 → 必被 _recent_speakers 取到）
-    marker = AnalysisResult(
-        chunk_id=f"{book_id}:c999",
-        block_summary="标记",
-        dialogues=[
-            SpeakerAssignment(
-                segment_id="ch0:p0:s0",
-                speaker_name="神秘路人甲",
-                confidence=0.9,
-            )
-        ],
-    )
-    repo.save_analysis_result(book_id, marker.chunk_id, marker)
+    speakers_before = service.pipeline._recent_speakers(book_id, chunk)
+    future = next(s for s in repo.get_dialogue_segments(book_id) if s["global_start"] >= chunk.global_end)
+    cid = repo.get_or_create_character(book_id, "后文角色")
+    repo.update_segment_attribution(future["id"], cid, source="manual")
 
-    speakers = service.pipeline._recent_speakers(book_id, chunk)
-    assert "神秘路人甲" in speakers, "前序结果应被取到"
+    assert service.pipeline._recent_speakers(book_id, chunk) == speakers_before
 
 
 def test_processing_history_and_results(env):
@@ -284,13 +273,18 @@ def test_progress_callback_sequence(env):
     progress: list[tuple[int, int]] = []
 
     def cb(cur, total, msg):
+        assert cur == len(repo.get_done_chunks(book_id))
         progress.append((cur, total))
 
     service.analyze_book(book_id, progress_cb=cb)
-    assert progress, "应有进度回调"
-    curs = [c for c, _t in progress]
-    assert curs == sorted(curs) and curs[-1] == progress[0][1]
-    assert all(t == progress[0][1] for _c, t in progress)
+    total = progress[-1][1]
+    assert total > 0
+    assert progress == [(0, 0)] + [(completed, total) for completed in range(total + 1)]
+
+    reused = []
+    service.analyze_book(book_id, progress_cb=lambda c, t, _msg: reused.append((c, t)))
+    assert service.last_run_summary["reused"] == total
+    assert reused == progress
 
 
 def test_interrupt_and_resume(env):

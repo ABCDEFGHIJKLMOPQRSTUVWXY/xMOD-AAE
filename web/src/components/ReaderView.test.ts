@@ -8,7 +8,7 @@ const playerStub = vi.hoisted(() => ({
   currentStart: null as number | null,
   currentEnd: null as number | null,
   playing: false,
-  snapshot: { chapterIndex: 0 },
+  snapshot: { bookId: 'b1', chapterIndex: 0 },
 }))
 
 vi.mock('../stores/player', () => ({ usePlayerStore: () => playerStub }))
@@ -83,6 +83,31 @@ describe('ReaderView 段落完整性', () => {
     expect(wrapper.findAll('p.paragraph')).toHaveLength(1)
     expect(wrapper.text()).toContain('嗯。')
     expect(wrapper.findAll('.chapter-title')[0].text()).toBe('第一章 归乡')
+  })
+
+  it('seeks title and narration chunks using their code-point bounds', async () => {
+    const title = paragraph({ paraIndex: 0, text: '第一章 归乡', segments: [] })
+    const body = paragraph({ paraIndex: 1, text: '𠮷星落。松风起。', segments: [] })
+    const voice = { driver: 'edge-tts', voiceId: 'v1', voiceParams: null }
+    const wrapper = mount(ReaderView, {
+      props: {
+        view: view({
+          paragraphs: [title, body],
+          chunks: [
+            { ...voice, index: 0, paraIndex: 0, start: 0, end: 6, text: title.text },
+            { ...voice, index: 1, paraIndex: 1, start: 0, end: 4, text: '𠮷星落。' },
+            { ...voice, index: 2, paraIndex: 1, start: 4, end: 8, text: '松风起。' },
+          ],
+        }),
+      },
+    })
+    expect(wrapper.findAll('.chapter-title')).toHaveLength(1)
+    await wrapper.get('.chapter-title span').trigger('click')
+    const parts = wrapper.findAll('.paragraph span')
+    expect(parts.map((span) => span.text())).toEqual(['𠮷星落。', '松风起。'])
+    await parts[0].trigger('click')
+    await parts[1].trigger('click')
+    expect(wrapper.emitted('seek-chunk')).toEqual([[0], [1], [2]])
   })
 })
 

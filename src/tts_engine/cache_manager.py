@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable
 
@@ -15,6 +16,7 @@ from tts_engine.audio_result import (
     is_playable,
     read_duration_ms,
 )
+from tts_engine.drivers.mimo_driver import get_voice_description
 
 
 class _KeyLock:
@@ -72,7 +74,10 @@ class CacheManager:
         纯浏览器变速不改变音频内容，P3-07 起不再触发重合成。
         """
         params_json = json.dumps(voice_params or {}, ensure_ascii=False, sort_keys=True)
-        content = f"v{CACHE_KEY_VERSION}|{driver_id}|{voice}|{params_json}|{text}"
+        version = f"v{CACHE_KEY_VERSION}"
+        if driver_id == "mimo" and get_voice_description(voice_params):
+            version += "-mimo-voicedesign-verbatim"
+        content = f"{version}|{driver_id}|{voice}|{params_json}|{text}"
         return hashlib.md5(content.encode("utf-8")).hexdigest()
 
     def get_legacy_cache_key(
@@ -119,6 +124,9 @@ class CacheManager:
         candidates = self._paths_for_key(
             self.get_cache_key(text, voice, speed, driver_id, voice_params)
         )
+        if driver_id == "mimo" and get_voice_description(voice_params):
+            # 旧请求启用了文本润色，产物可能读的是改写后的句子。
+            return candidates
         legacy = self._paths_for_key(
             self.get_legacy_cache_key(text, voice, speed, driver_id, voice_params)
         )
@@ -132,7 +140,10 @@ class CacheManager:
         for path in paths:
             if is_playable(path):
                 try:
-                    os.utime(path, None)  # 命中即刷新 atime：淘汰按最近使用
+                    # 只刷新访问时间（淘汰按最近使用）。mtime 必须保留文件实际写入
+                    # 时间：命中时一并改 mtime 会把旧文件伪装成「刚合成的新文件」，
+                    # 排查缓存/合成故障时直接误导（2026-11-26 实际踩到）。
+                    os.utime(path, (time.time(), os.path.getmtime(path)))
                 except OSError:
                     pass
                 return path

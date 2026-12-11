@@ -126,7 +126,7 @@ class ContextBuilder:
         """必要上下文在提示词里的近似文本（用于估算，不用于拼装）。"""
         parts: list[str] = []
         if characters:
-            parts.append("、".join(f"{c.name}({c.role_type})" for c in characters))
+            parts.append("、".join(c.prompt_label for c in characters))
         if scene is not None:
             parts.append(
                 f"地点：{scene.location or '未知'}，时间：{scene.time_context or '未知'}，"

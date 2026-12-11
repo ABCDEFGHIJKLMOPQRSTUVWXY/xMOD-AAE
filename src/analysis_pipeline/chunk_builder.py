@@ -295,6 +295,11 @@ def _make_chunk(
     scene_order: list[int],
 ) -> AnalysisChunk:
     text = "\n\n".join(u.text for u in units)
+    source_spans: list[tuple[int, int, int]] = []
+    local_start = 0
+    for unit in units:
+        source_spans.append((unit.global_start, unit.global_end, local_start))
+        local_start += len(unit.text) + 2
     start = units[0].global_start
     end = units[-1].global_end
     # chunk 属于覆盖其区间的场景：起始段所在场景 + 区间内新开启的场景
@@ -318,4 +323,5 @@ def _make_chunk(
         global_start=start,
         global_end=end,
         scene_ids=scene_ids,
+        source_spans=source_spans,
     )

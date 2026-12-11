@@ -6,14 +6,14 @@ M5-M8 逐步接入 validator / state_manager / memory_manager。
 """
 from __future__ import annotations
 
-import json
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 
 from analysis_pipeline import budget as budget_module
 from analysis_pipeline import reuse as reuse_policy
 from analysis_pipeline import scene_detector
 from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, Analyzer
-from analysis_pipeline.budget import BudgetError, estimate_tokens
+from analysis_pipeline.budget import estimate_tokens
 from analysis_pipeline.candidates import (
     PreparedChunk,
     ResolutionPreview,
@@ -34,8 +34,6 @@ from analysis_pipeline.resolution import (
 from analysis_pipeline.state_manager import StateManager
 from analysis_pipeline.validator import ValidationResult, Validator
 from storage.repository import AnalysisRepository
-
-_UNKNOWN_NAMES = {"", "未知", "unknown", "none", "narrator", "旁白"}
 
 
 @dataclass
@@ -71,7 +69,8 @@ def build_marked_text(
             if seg["rel_start"] > cursor:
                 marked += chunk_text[cursor : seg["rel_start"]]
                 cursor = seg["rel_start"]
-            marked += f"【对话{number}】{seg['text']}【/对话】"
+            excerpt = chunk_text[seg["rel_start"] : seg["rel_end"]]
+            marked += f"【对话{number}】{excerpt}【/对话】"
             dialogue_list.append(
                 MarkedDialogue(segment_id=seg["segment_id"], text=seg["text"])
             )
@@ -155,13 +154,16 @@ class AnalysisPipeline:
         stages: list[StageRecord] = []
         issues: list[str] = []
 
-        paragraphs = self._chunk_paragraphs(book_id, chunk)
+        dialogue_rows = self.repo.dialogue_segments_starting_in(
+            book_id, chunk.global_start, chunk.global_end
+        )
+        paragraphs = self._chunk_paragraphs(chunk, dialogue_rows)
         marked_text, dialogue_list = build_marked_text(chunk.text, paragraphs)
         segment_list = [
             {"segment_id": d.segment_id, "text": d.text} for d in dialogue_list
         ]
         # 人工指定角色：注入提示词（LLM 必须保持），且后续不覆盖
-        manual = self._manual_attributions(book_id, chunk)
+        manual = self._manual_attributions(dialogue_rows)
         if manual:
             context = replace(context, manual_attributions=manual)
             if context.budget:
@@ -182,6 +184,12 @@ class AnalysisPipeline:
             self.repo, book_id, create_threshold=self.create_threshold
         )
         res_ctx = self._build_resolution_context(chunk, context)
+        offered = {c.prompt_id: c for c in context.active_characters}
+        suggested_ids = {
+            item["segment_id"]: offered[item["speaker_id"]].character_id
+            for item in (raw or {}).get("dialogues", [])
+            if item["speaker_id"] in offered
+        }
 
         previews: list[ResolutionPreview] = []
         for assignment in result.dialogues:
@@ -197,6 +205,16 @@ class AnalysisPipeline:
                 )
                 continue
             if (seg_row.get("speaker_source") or "") == "manual":
+                assignment.speaker_id = seg_row.get("speaker_id")
+                char = (
+                    self.repo.get_character(assignment.speaker_id)
+                    if assignment.speaker_id is not None
+                    else None
+                )
+                assignment.speaker_name = (
+                    (char.get("canonical_name") or char["name"]) if char else "旁白"
+                )
+                assignment.confidence = 1.0
                 previews.append(
                     ResolutionPreview(
                         segment_id=assignment.segment_id,
@@ -212,10 +230,18 @@ class AnalysisPipeline:
                 result.new_characters,
                 confidence=assignment.confidence,
                 context=res_ctx,
+                preferred_id=suggested_ids.get(assignment.segment_id),
             )
             if cid is not None:
                 # 已存在的角色可以在候选阶段就回填 ID；新建必须留到发布
                 assignment.speaker_id = cid
+                assignment.speaker_name = canonical
+            elif reason in ("speaker_id_conflict", "ambiguous_alias"):
+                issues.append(
+                    f"{assignment.segment_id}: 角色标识或称呼存在歧义（{assignment.speaker_name}）"
+                )
+                assignment.speaker_name = "未知"
+                assignment.confidence = 0.0
             previews.append(
                 ResolutionPreview(
                     segment_id=assignment.segment_id,
@@ -234,6 +260,7 @@ class AnalysisPipeline:
             scene.book_id = book_id
             scene.chapter_id = chunk.chapter_id
             scene.chapter_index = chunk.chapter_index
+            scene.characters = [offered[name].name if name in offered else name for name in scene.characters]
             scenes.append(scene)
 
         identity = self.repo.get_book_identity(book_id) or {}
@@ -331,6 +358,7 @@ class AnalysisPipeline:
         resolver = CharacterResolver(
             self.repo, book_id, create_threshold=self.create_threshold
         )
+        assignments = {assignment.segment_id: assignment for assignment in result.dialogues}
         scene_id_for_chunk: int | None = None
         for preview in prepared.publishable_attributions():
             seg_row = self.repo.resolve_segment(book_id, preview.segment_id)
@@ -341,7 +369,7 @@ class AnalysisPipeline:
                 continue
             cid = preview.character_id
             if cid is None and preview.needs_creation and not safe_projection:
-                cid, _canonical = resolver.resolve(
+                cid, canonical = resolver.resolve(
                     preview.speaker_name,
                     result.new_characters,
                     first_seen=str(prepared.sequence),
@@ -349,6 +377,10 @@ class AnalysisPipeline:
                     context=prepared.resolution_context,
                     first_seen_chapter=chunk.chapter_index,
                 )
+                if cid is not None:
+                    assignment = assignments[preview.segment_id]
+                    assignment.speaker_id = cid
+                    assignment.speaker_name = canonical
             if scene_id_for_chunk is None:
                 scene_row = self.repo.get_scene_by_offset(
                     book_id, seg_row["global_start"]
@@ -448,6 +480,8 @@ class AnalysisPipeline:
         outcome = self.publish_chunk(prepared, version_id=version_id, baseline=baseline)
         if outcome.stale:
             raise PublishStale(outcome.reason, prepared.chunk_id)
+        if not outcome.published:
+            prepared.candidate.publication_error = outcome.detail or outcome.reason
         return prepared.candidate
 
     def _build_resolution_context(
@@ -458,27 +492,25 @@ class AnalysisPipeline:
         active_rows: list[dict] = []
         for ac in getattr(context, "active_characters", []) or []:
             row = self.repo.get_character(ac.character_id)
-            if row is not None:
+            if row is not None and row["book_id"] == chunk.book_id:
                 active_rows.append(row)
         state = getattr(context, "narrative_state", None)
         if state is not None:
             for cid in state.active_characters:
                 row = self.repo.get_character(cid)
-                if row is not None and row not in active_rows:
+                if (row is not None and row["book_id"] == chunk.book_id
+                        and row not in active_rows):
                     active_rows.append(row)
 
         # 当前场景在场角色（§12）：此前该实参恒为空列表，导致「师兄 / 少年」
         # 这类称呼无法借「谁在场」缩小候选，只能退化成全局 alias 匹配。
         scene_rows: list[dict] = []
-        scene_row = self.repo.get_scene_by_offset(
-            chunk.book_id, chunk.global_start
-        )
-        if scene_row is not None:
-            for entry in self.repo.get_scene_characters(scene_row["id"]):
+        if context.active_scene and context.active_scene.scene_id is not None:
+            for entry in self.repo.get_scene_characters(context.active_scene.scene_id):
                 if entry.get("character_id") is None:
                     continue
                 row = self.repo.get_character(entry["character_id"])
-                if row is not None:
+                if row is not None and row["book_id"] == chunk.book_id:
                     scene_rows.append(row)
 
         return ResolutionContext(
@@ -488,55 +520,15 @@ class AnalysisPipeline:
         )
 
     def _recent_speakers(self, book_id: str, chunk: AnalysisChunk) -> list[str]:
-        """当前 chunk 之前已落库的说话人名（最近 5 个，旧 → 新）。
+        """用正文顺序读取当前块之前最近的已归属对白。"""
+        return self.repo.recent_dialogue_speakers(book_id, chunk.global_start)
 
-        取全书中非当前 chunk 的最近 2 条结果：全量顺序分析时 id 按 chunk
-        顺序递增，即相邻前序 chunk；重分析时当前 chunk 的结果已被
-        _clear_chunk_results 清掉，同样取到前序（含旧版本）结果兜底。
-        人工指定（speaker_source='manual'）的说话人名恒作为已知参考。
-        """
-        rows = self.repo._rows(
-            """SELECT result_json FROM analysis_results
-               WHERE book_id = ? AND chunk_id != ?
-               ORDER BY id DESC LIMIT 2""",
-            (book_id, chunk.chunk_id),
-        )
-        speakers: list[str] = []
-        for row in reversed(rows):
-            try:
-                payload = json.loads(row["result_json"])
-            except json.JSONDecodeError:
-                continue
-            for item in payload.get("dialogues", []) or []:
-                name = str(item.get("speaker_name", "")).strip()
-                if name and name not in _UNKNOWN_NAMES and name not in speakers:
-                    speakers.append(name)
-        # 人工指定归属视为已知说话人（去重追加，恒保留）
-        for row in self.repo.get_segments(book_id):
-            if (row.get("speaker_source") == "manual"
-                    and row.get("speaker_id") is not None):
-                char = self.repo.get_character(row["speaker_id"])
-                name = (
-                    (char.get("canonical_name") or char.get("name"))
-                    if char
-                    else ""
-                )
-                if name and name not in _UNKNOWN_NAMES and name not in speakers:
-                    speakers.append(name)
-        return speakers[-5:]
-
-    def _manual_attributions(self, book_id: str, chunk: AnalysisChunk) -> list[str]:
+    def _manual_attributions(self, dialogue_rows: list[dict]) -> list[str]:
         """chunk 范围内人工指定的对白归属，格式 "segment_id → 角色名"。"""
-        rows = [
-            r
-            for r in self.repo.get_segments(book_id)
-            if (r.get("speaker_source") == "manual"
-                and r.get("speaker_id") is not None
-                and r["global_start"] >= chunk.global_start
-                and r["global_end"] <= chunk.global_end)
-        ]
         out: list[str] = []
-        for r in rows:
+        for r in dialogue_rows:
+            if r.get("speaker_source") != "manual" or r.get("speaker_id") is None:
+                continue
             char = self.repo.get_character(r["speaker_id"])
             name = (
                 (char.get("canonical_name") or char.get("name"))
@@ -546,39 +538,34 @@ class AnalysisPipeline:
             out.append(f"{_segment_id(r)} → {name}")
         return out
 
-    def _chunk_paragraphs(self, book_id: str, chunk: AnalysisChunk) -> list[dict]:
-        """chunk 范围内的段落（含段内分段与相对 chunk 的偏移）。"""
-        rows = [
-            r
-            for r in self.repo.get_segments(book_id)
-            if r["global_start"] >= chunk.global_start
-            and r["global_end"] <= chunk.global_end
-        ]
-        by_para: dict[tuple[int, int], dict] = {}
+    @staticmethod
+    def _chunk_paragraphs(chunk: AnalysisChunk, rows: list[dict]) -> list[dict]:
+        """将对白全局坐标投影到归一化的 chunk 正文。跨块对白归属首个片段。"""
+        source_spans = chunk.source_spans or [(chunk.global_start, chunk.global_end, 0)]
+        source_starts = [start for start, _end, _local in source_spans]
+        by_para: dict[int, dict] = {}
         for row in rows:
-            key = (row["chapter_index"], row["para_index"])
+            index = bisect_right(source_starts, row["global_start"]) - 1
+            if index < 0:
+                continue
+            source_start, source_end, local_start = source_spans[index]
+            end = min(row["global_end"], source_end)
+            if end <= row["global_start"]:
+                continue
             group = by_para.setdefault(
-                key,
+                index,
                 {
-                    "rel_start": row["global_start"] - chunk.global_start,
-                    "rel_end": 0,
+                    "rel_start": local_start,
+                    "rel_end": local_start + source_end - source_start,
                     "segments": [],
                 },
             )
-            group["rel_start"] = min(
-                group["rel_start"], row["global_start"] - chunk.global_start
-            )
-            group["rel_end"] = max(
-                group["rel_end"], row["global_end"] - chunk.global_start
-            )
             group["segments"].append(
                 {
-                    "rel_start": (
-                        row["global_start"] - chunk.global_start
-                    ),
-                    "rel_end": row["global_end"] - chunk.global_start,
+                    "rel_start": local_start + row["global_start"] - source_start,
+                    "rel_end": local_start + end - source_start,
                     "text": row["text"],
-                    "is_dialogue": row["type"] == "dialogue",
+                    "is_dialogue": True,
                     "segment_id": _segment_id(row),
                 }
             )
@@ -626,7 +613,7 @@ class AnalysisPipeline:
                     speaker_name=item.get("speaker_name", ""),
                     confidence=item.get("confidence", 0.0),
                     tone=item.get("tone", ""),
-                    text=item.get("text") or text_by_id.get(item["segment_id"], ""),
+                    text=text_by_id.get(item["segment_id"], ""),
                 )
             )
         for item in raw.get("new_characters", []):

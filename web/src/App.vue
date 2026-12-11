@@ -262,16 +262,53 @@ onBeforeUnmount(() => {
 
 <style>
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --app-bg: #edf1f6;
+  --surface: #fff;
+  --surface-soft: #f5f7fa;
+  --text: #192637;
+  --muted: #4b5d72;
+  --border: #d3dce7;
+  --accent: #2257ab;
+  --accent-soft: #e8f0fd;
+  --success: #126748;
+  --warning: #80500e;
+  --danger: #a1263b;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--app-bg);
+  font-family: Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button, select, input:not([type='range'], [type='checkbox'], [type='radio']), textarea {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--surface);
+}
+
+button:not(:disabled) { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--accent); }
+button:disabled { opacity: 0.55; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.page-header button {
+  min-height: 34px;
 }
 
 .app {
-  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -286,6 +323,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow: hidden;
 }
 
 .offline-banner {

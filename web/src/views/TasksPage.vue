@@ -9,11 +9,11 @@ import {
   bookAnalysisLabel,
   describePhase,
   isActivePhase,
-  progressPercent,
 } from '../app/analysisPhases'
 import { describeError } from '../app/errors'
 import type { ErrorInfo } from '../app/errors'
 import StateView from '../components/StateView.vue'
+import AnalysisProgress from '../components/AnalysisProgress.vue'
 import { useAnalysisStore } from '../stores/analysis'
 import { useBookStore } from '../stores/book'
 import { useSettingsStore } from '../stores/settings'
@@ -35,9 +35,8 @@ const status = computed(() => analysis.status)
 const phase = computed(() => String(status.value.phase ?? ''))
 const meta = computed(() => describePhase(phase.value))
 const active = computed(
-  () => isActivePhase(phase.value) || status.value.state === 'running',
+  () => phase.value ? isActivePhase(phase.value) : status.value.state === 'running',
 )
-const percent = computed(() => progressPercent(status.value.current, status.value.total))
 const budget = computed(() => Number(settings.values.budget_tokens || 0))
 const jobLabel = computed(() =>
   status.value.jobId ? status.value.jobId.slice(0, 8) : '—',
@@ -149,16 +148,9 @@ onMounted(() => {
         <p v-if="meta" class="detail">{{ meta.detail }}</p>
         <p v-else class="detail">当前没有分析任务。选择一本书后开始全量分析。</p>
 
-        <div v-if="active" class="progress">
-          <div class="bar">
-            <div class="fill" :style="{ width: percent + '%' }" />
-          </div>
-          <div class="progress-meta">
-            <span>{{ status.current ?? 0 }} / {{ status.total ?? 0 }}（{{ percent }}%）</span>
-            <span v-if="status.message" class="message">{{ status.message }}</span>
-          </div>
-        </div>
+        <AnalysisProgress v-if="active" :status="status" />
 
+        <p v-else-if="status.message" class="result">{{ status.message }}</p>
         <p v-if="status.error" class="error-text">错误：{{ status.error }}</p>
         <p v-if="status.resultCount" class="result">
           本次结果数：{{ status.resultCount }}
@@ -246,9 +238,9 @@ onMounted(() => {
 
 <style scoped>
 .tasks-page {
-  max-width: 880px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 18px 20px 60px;
+  padding: 22px clamp(12px, 3vw, 26px) 48px;
 }
 .page-header {
   display: flex;
@@ -261,10 +253,11 @@ h1 {
   margin: 0;
 }
 .card {
-  border: 1px solid rgba(128, 128, 128, 0.28);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
   margin-bottom: 14px;
+  background: var(--surface);
 }
 .card h2 {
   font-size: 15px;
@@ -283,56 +276,32 @@ h1 {
   font-weight: 600;
 }
 .phase.info {
-  color: #2080f0;
-  background: rgba(32, 128, 240, 0.14);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .phase.success {
-  color: #18a058;
+  color: var(--success);
   background: rgba(24, 160, 88, 0.14);
 }
 .phase.warning {
-  color: #a86a10;
+  color: var(--warning);
   background: rgba(208, 140, 48, 0.18);
 }
 .phase.error {
-  color: #d03050;
+  color: var(--danger);
   background: rgba(208, 48, 80, 0.14);
 }
 .job,
 .kind,
 .book {
   font-size: 12px;
-  color: #888;
+  color: var(--muted);
 }
 .detail {
   font-size: 13px;
   line-height: 1.7;
-  color: #555;
+  color: var(--muted);
   margin: 10px 0;
-}
-.progress {
-  margin: 10px 0;
-}
-.bar {
-  height: 8px;
-  border-radius: 4px;
-  background: rgba(128, 128, 128, 0.2);
-  overflow: hidden;
-}
-.fill {
-  height: 100%;
-  background: #18a058;
-  transition: width 0.3s ease;
-}
-.progress-meta {
-  display: flex;
-  gap: 12px;
-  font-size: 12px;
-  color: #888;
-  margin-top: 4px;
-}
-.progress-meta .message {
-  color: #555;
 }
 .error-text {
   color: #d03050;
@@ -357,11 +326,11 @@ h1 {
 }
 .controls select {
   padding: 5px 8px;
-  min-width: 200px;
+  width: min(100%, 220px);
 }
 .hint {
   font-size: 12px;
-  color: #999;
+  color: var(--muted);
   margin: 4px 0;
 }
 .book-list {
@@ -371,6 +340,7 @@ h1 {
 }
 .book-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 6px 0;
@@ -387,15 +357,17 @@ h1 {
   font-weight: 600;
   cursor: pointer;
   padding: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 .revision,
 .picked {
   font-size: 12px;
-  color: #888;
+  color: var(--muted);
 }
 .analysis-chip {
   font-size: 12px;
-  color: #888;
+  color: var(--muted);
 }
 .analysis-chip.running,
 .analysis-chip.queued,
@@ -428,6 +400,6 @@ h1 {
 }
 .empty {
   font-size: 13px;
-  color: #999;
+  color: var(--muted);
 }
 </style>

@@ -111,10 +111,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T
 }
 
-/** 给音频/媒体 URL 附加 token（<audio src> 不能带自定义请求头）。 */
+/** 给音频/媒体 URL 附加 token 与契约版本（<audio src> 不能带自定义请求头）。 */
 export function withToken(url: string): string {
   const parsed = new URL(url, window.location.origin)
   parsed.searchParams.set('token', getToken())
+  // <audio src> 和 EventSource 一样发不出自定义请求头，契约版本只能走查询参数
+  // （服务端版本守卫同样读 `contract`）。缺了它媒体请求一律被 409 拒绝，
+  // 浏览器只会报「Failed to load because no supported source was found」
+  // —— 试听与正文播放会全部无声。
+  parsed.searchParams.set('contract', String(CONTRACT_VERSION))
   return parsed.toString()
 }
 

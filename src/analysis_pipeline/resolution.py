@@ -19,7 +19,7 @@ from storage.repository import AnalysisRepository
 # 代词/无效名：不创建角色，也不注册 alias
 _NON_ENTITY_NAMES = {
     "他", "她", "它", "你", "我", "你们", "我们", "他们", "她们",
-    "未知", "unknown", "none", "", "旁白", "解说", "narrator",
+    "未知", "不详", "不确定", "unknown", "none", "null", "", "旁白", "解说", "narrator",
 }
 
 # 称呼表（alias_type="称呼"；解析不出具体角色时不可作为新建角色依据）
@@ -113,7 +113,7 @@ def select_canonical(names: list[str]) -> str:
     if not pool:
         return ""
     # 长名优先，同长取出现频次（输入顺序近似频次）
-    by_len = sorted(set(pool), key=len, reverse=True)
+    by_len = sorted(dict.fromkeys(pool), key=len, reverse=True)
     return by_len[0]
 
 
@@ -179,33 +179,25 @@ class CharacterResolver:
         # 本 chunk 的章节位置：新建角色/别名时记来源（P2-05 按进度检索）。
         self.first_seen_chapter = first_seen_chapter
         name = (speaker_name or "").strip()
-        if name in _NON_ENTITY_NAMES:
-            return self._resolve_pronoun(name, context)
-        context = context or ResolutionContext.empty()
-
-        # 1) 精确匹配：alias 表 / 角色名
-        matched = self._match_exact(name)
-        if matched is not None:
-            cid, canonical = matched
-            canonical = self._promote_canonical(cid, canonical, name)
+        cid, canonical, needs_creation, reason = self.preview(
+            name, new_characters, confidence, context
+        )
+        if cid is not None:
+            if reason == "matched":
+                canonical = self._promote_canonical(cid, canonical, name)
             return cid, canonical
-
-        # 2) 称呼匹配：当前 Scene / 最近 Context 中的人物优先
-        if is_title(name):
-            cid, canonical, found = self._match_title(name, context)
-            if found:
-                return cid, canonical
+        if not needs_creation:
             return None, ""
 
-        # 3) LLM 声明的新角色
-        declared = next(
-            (n for n in (new_characters or []) if n.name == name), None
+        declared = next((n for n in (new_characters or []) if n.name == name), None)
+        cid = self._create_character(
+            name, role_type=declared.role_type if declared else "未知", first_seen=first_seen
         )
-        if declared is not None:
-            cid = self._create_character(
-                name, role_type=declared.role_type, first_seen=first_seen
-            )
+        if declared:
             for alias in declared.aliases:
+                alias = alias.strip()
+                if alias.casefold() in _NON_ENTITY_NAMES or alias == name:
+                    continue
                 self.repo.add_alias(
                     cid,
                     alias,
@@ -214,14 +206,7 @@ class CharacterResolver:
                     "llm",
                     first_seen_chapter=getattr(self, "first_seen_chapter", None),
                 )
-            return cid, name
-
-        # 4) 全名且置信度达标才新建（无法可靠判断 → unresolved）
-        if is_full_name(name) and confidence >= self.create_threshold:
-            cid = self._create_character(name, first_seen=first_seen)
-            return cid, name
-
-        return None, ""
+        return cid, name
 
     def preview(
         self,
@@ -229,6 +214,7 @@ class CharacterResolver:
         new_characters: list[NewCharacter] | None = None,
         confidence: float = 1.0,
         context: ResolutionContext | None = None,
+        preferred_id: int | None = None,
     ) -> tuple[int | None, str, bool, str]:
         """只做匹配，**不建角色、不改 canonical、不写 alias**（P1-03）。
 
@@ -238,24 +224,38 @@ class CharacterResolver:
         name = (speaker_name or "").strip()
         context = context or ResolutionContext.empty()
 
-        if name in _NON_ENTITY_NAMES:
+        if name.casefold() in _NON_ENTITY_NAMES:
             cid, canonical = self._resolve_pronoun(name, context)
             return cid, canonical, False, "pronoun"
 
-        matched = self._match_exact(name)
-        if matched is not None:
-            return matched[0], matched[1], False, "matched"
+        character = self.repo.get_character_by_name(self.book_id, name)
+        if character and preferred_id in (None, character["id"]):
+            return character["id"], character.get("canonical_name") or character["name"], False, "matched"
+        aliases = {
+            row["character_id"]: row["canonical_name"]
+            for row in self.repo.find_aliases(self.book_id, name)
+        }
+        if preferred_id is not None:
+            if preferred_id in aliases:
+                return preferred_id, aliases[preferred_id], False, "matched"
+            return None, "", False, "speaker_id_conflict"
+        if aliases:
+            cid, canonical = self._choose_alias(aliases, context)
+            return cid, canonical, False, "matched" if cid is not None else "ambiguous_alias"
 
         if is_title(name):
-            cid, canonical, found = self._match_title(name, context)
-            if found:
-                return cid, canonical, False, "title"
-            return None, "", False, "unresolved"
+            suffix_matches = {
+                row["character_id"]: row["canonical_name"]
+                for row in self.repo.list_aliases(self.book_id)
+                if name in _TITLE_WORDS and row["alias"].endswith(name)
+            }
+            cid, canonical = self._choose_alias(suffix_matches, context)
+            return cid, canonical, False, "title" if cid is not None else "unresolved"
 
         declared = next(
             (n for n in (new_characters or []) if n.name == name), None
         )
-        if declared is not None:
+        if declared is not None and confidence >= self.create_threshold:
             return None, name, True, "declared-new"
 
         if is_full_name(name) and confidence >= self.create_threshold:
@@ -264,63 +264,24 @@ class CharacterResolver:
         return None, "", False, "unresolved"
 
     # ── 各阶段匹配 ─────────────────────────────────────────────────
-    def _match_exact(self, name: str) -> tuple[int, str] | None:
-        alias_row = self.repo.get_alias(self.book_id, name)
-        if alias_row:
-            return alias_row["character_id"], alias_row["canonical_name"]
-        char = self.repo.get_character_by_name(self.book_id, name)
-        if char:
-            return char["id"], char.get("canonical_name") or char["name"]
-        return None
-
-    def _match_title(
-        self, name: str, context: ResolutionContext
-    ) -> tuple[int | None, str, bool]:
-        """称呼匹配：alias 后缀匹配 + 场景/最近上下文排序。"""
-        rows = self.repo.list_aliases(self.book_id)
-        hits: list[dict] = []
-        char_cache: dict[int, dict | None] = {}
-        for alias_row in rows:
-            alias = alias_row["alias"]
-            if alias == name or alias.endswith(name) or name.endswith(alias):
-                cid = alias_row["character_id"]
-                # 每个角色只查一次（原实现按命中别名逐条 get_character → N+1）
-                if cid not in char_cache:
-                    char_cache[cid] = self.repo.get_character(cid)
-                char = char_cache[cid]
-                if char is not None:
-                    hits.append(
-                        {
-                            "character_id": char["id"],
-                            "name": char.get("canonical_name") or char["name"],
-                            "alias_confidence": alias_row.get("confidence", 0.0),
-                            "score": 0,
-                        }
-                    )
-        if not hits:
-            return None, "", False
-
-        recent_ids = {
-            c["id"]
-            for c in context.scene_characters
-            if c.get("id") is not None
-        } | {
-            c["id"]
-            for c in context.active_characters
-            if c.get("id") is not None
+    @staticmethod
+    def _choose_alias(aliases: dict[int, str], context: ResolutionContext) -> tuple[int | None, str]:
+        """冲突称呼按场景、最近对白和活跃角色消歧，证据相同则保留未知。"""
+        if not aliases:
+            return None, ""
+        scene_ids = {c.get("id") for c in context.scene_characters}
+        active_ids = {c.get("id") for c in context.active_characters}
+        recent = {name: i for i, name in enumerate(context.recent_speakers, 1)}
+        scores = {
+            cid: (cid in scene_ids, recent.get(name, 0), cid in active_ids)
+            for cid, name in aliases.items()
         }
-        for hit in hits:
-            if hit["character_id"] in recent_ids:
-                hit["score"] += 2
-        # 最近说话人名兜底
-        for name_idx, recent in enumerate(context.recent_speakers):
-            char = self.repo.get_character_by_name(self.book_id, recent)
-            if char is not None:
-                for hit in hits:
-                    if hit["character_id"] == char["id"]:
-                        hit["score"] += 3 - name_idx
-        best = max(hits, key=lambda h: (h["score"], h["alias_confidence"]))
-        return best["character_id"], best["name"], True
+        best = max(scores.values())
+        winners = [cid for cid, score in scores.items() if score == best]
+        if len(winners) != 1:
+            return None, ""
+        cid = winners[0]
+        return cid, aliases[cid]
 
     def _resolve_pronoun(
         self, name: str, context: ResolutionContext | None

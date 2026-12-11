@@ -251,6 +251,8 @@ class AnalysisService:
             voice_mapper/voice_design 适配；segments 保持 V1 信号形状
             （UI 侧当前不使用）。
         """
+        if progress_cb:
+            progress_cb(0, 0, "正在读取正文并准备分析…")
         self.parse_book(book_id)
         # P2-04：把本次切块/预算/模型/提示词登记成一条切块计划；配置变化会得到
         # 新的 chunk_plan_id，旧结果不能按旧计划复用（复用规则在 P2-06）。
@@ -281,9 +283,9 @@ class AnalysisService:
         # P2-06：复用与否由完整输入指纹决定，而不是「这块曾经成功过」。
         plan_fingerprint = getattr(self.pipeline, "plan_fingerprint", "")
         manual_revision = self.repo.get_manual_revision(book_id)
-        done_count = 0
         reused_count = 0
         processed_count = 0
+        failures: list[str] = []
 
         from analysis_pipeline.memory_manager import MemoryManager
 
@@ -294,9 +296,13 @@ class AnalysisService:
             wake_window=self.memory_wake_window,
         )
 
+        if progress_cb:
+            self._report_chunk_progress(progress_cb, 0, total, chunks[0])
+
         for idx, chunk in enumerate(chunks):
             if cancel_event is not None and cancel_event.is_set():
                 break
+            next_chunk = chunks[idx + 1] if idx + 1 < total else None
             if not force:
                 fingerprint = reuse_policy.expected_fingerprint(
                     chunk,
@@ -316,12 +322,13 @@ class AnalysisService:
                     )
                     is not None
                 ):
-                    done_count += 1
                     reused_count += 1
+                    if progress_cb:
+                        self._report_chunk_progress(progress_cb, idx + 1, total, next_chunk)
                     continue
 
-            state = self._load_narrative_state(book_id)
-            active_scene = self._load_active_scene(book_id)
+            state = self._load_narrative_state_before(book_id, chunk)
+            active_scene = self._load_active_scene_by_state(book_id, state)
             active_chars = self._load_active_characters(book_id, state)
             # P2-05：检索必须带范围（书/修订/计划/进度），缺失直接报错，
             # 不退回全库查询。
@@ -349,21 +356,19 @@ class AnalysisService:
                 # 失去直接依据（§14.1 第 6 条「最近对话」）。
                 recent_dialogue=state.recent_dialogue,
             )
-            if progress_cb:
-                progress_cb(
-                    idx + 1,
-                    total,
-                    f"正在分析第 {chunk.chapter_index + 1} 章附近（chunk {idx + 1}/{total}）...",
-                )
-            self.pipeline.run_chunk(
+            result = self.pipeline.run_chunk(
                 chunk, context, version_id=version_id, job_context=job_context
             )
-            done_count += 1
-            processed_count += 1
-            memory_manager.after_chunk(
-                chunk.sequence,
-                memory.active_ids() + state.active_characters,
-            )
+            if result.publication_error:
+                failures.append(result.publication_error)
+            else:
+                processed_count += 1
+                memory_manager.after_chunk(
+                    chunk.sequence,
+                    memory.active_ids() + state.active_characters,
+                )
+            if progress_cb:
+                self._report_chunk_progress(progress_cb, idx + 1, total, next_chunk)
 
         version_manager.finish(version_id)
         profiles = self._build_profiles(book_id)
@@ -372,39 +377,19 @@ class AnalysisService:
             "processed": processed_count,
             "reused": reused_count,
             "stale": 0,
-            "partial": False,
+            "partial": bool(failures),
+            "failed": len(failures),
+            "error": failures[0] if failures else "",
         }
         return profiles, []
 
-    def _load_narrative_state(self, book_id: str) -> NarrativeState:
-        """读取最近叙事状态（M7 起写入；M4 为空状态兜底）。"""
-        from analysis_pipeline.state_manager import StateManager
-
-        return StateManager.load_state(self.repo, book_id)
-
-    def _load_active_scene(self, book_id: str):
-        row = self.repo.get_latest_narrative_state(book_id)
-        if not row or not row.get("current_scene_id"):
-            return None
-        scene_row = self.repo.get_scene(row["current_scene_id"])
-        if scene_row is None:
-            return None
-        from analysis_pipeline.models import SceneInfo
-
-        return SceneInfo(
-            scene_id=scene_row["id"],
-            book_id=book_id,
-            chapter_id=scene_row["chapter_id"],
-            chapter_index=scene_row.get("chapter_index", 0),
-            start_offset=scene_row["start_offset"],
-            end_offset=scene_row["end_offset"],
-            location=scene_row.get("location", ""),
-            time_context=scene_row.get("time_context", ""),
-            summary=scene_row.get("summary", ""),
-            current_event=scene_row.get("current_event", ""),
-            emotional_context=scene_row.get("emotional_context", ""),
-            confidence=scene_row.get("confidence", 0.0),
-        )
+    @staticmethod
+    def _report_chunk_progress(progress_cb, completed, total, next_chunk) -> None:
+        message = "正在汇总角色并更新音色…"
+        if next_chunk is not None:
+            chapter = next_chunk.chapter_index + 1
+            message = f"正在分析第 {chapter} 个章节中的文本块（{completed + 1}/{total}）…"
+        progress_cb(completed, total, message)
 
     def _load_active_characters(
         self, book_id: str, state: NarrativeState
@@ -418,7 +403,7 @@ class AnalysisService:
                 continue
             seen.add(cid)
             row = self.repo.get_character(cid)
-            if row is None:
+            if row is None or row["book_id"] != book_id:
                 continue
             active.append(
                 ActiveCharacter(
@@ -449,6 +434,8 @@ class AnalysisService:
             chapter_index: 按章节重分析；segment_ids: 按段级分段重分析。
             两者可同时给（取并集）。返回重分析的 chunk_id 列表。
         """
+        if progress_cb:
+            progress_cb(0, 0, "正在确定重分析范围…")
         chunks = self.pipeline.build_chunks(book_id)
         targets: set[str] = set()
         if segment_ids:
@@ -503,9 +490,14 @@ class AnalysisService:
             wake_window=self.memory_wake_window,
         )
         reanalyzed: list[str] = []
-        for idx, chunk in enumerate(chunks):
-            if chunk.chunk_id not in targets:
-                continue
+        failures: list[str] = []
+        target_chunks = [
+            (idx, chunk) for idx, chunk in enumerate(chunks) if chunk.chunk_id in targets
+        ]
+        total = len(target_chunks)
+        if progress_cb:
+            self._report_chunk_progress(progress_cb, 0, total, target_chunks[0][1])
+        for completed, (idx, chunk) in enumerate(target_chunks, start=1):
             if cancel_event is not None and cancel_event.is_set():
                 break
             # P1-07：不再「先清结果再计算」。清派生行与写新结果在发布事务里成对完成，
@@ -535,20 +527,20 @@ class AnalysisService:
                 retrieved_memory=memory.retrieved_memory,
                 recent_dialogue=state.recent_dialogue,
             )
-            if progress_cb:
-                progress_cb(
-                    idx + 1,
-                    len(chunks),
-                    f"正在重新分析 chunk {idx + 1}/{len(chunks)}...",
-                )
-            self.pipeline.run_chunk(
+            result = self.pipeline.run_chunk(
                 chunk, context, version_id=version_id, job_context=job_context
             )
-            memory_manager.after_chunk(
-                chunk.sequence,
-                memory.active_ids() + state.active_characters,
-            )
-            reanalyzed.append(chunk.chunk_id)
+            if result.publication_error:
+                failures.append(result.publication_error)
+            else:
+                memory_manager.after_chunk(
+                    chunk.sequence,
+                    memory.active_ids() + state.active_characters,
+                )
+                reanalyzed.append(chunk.chunk_id)
+            if progress_cb:
+                next_chunk = target_chunks[completed][1] if completed < total else None
+                self._report_chunk_progress(progress_cb, completed, total, next_chunk)
         version_manager.finish(version_id)
         # 达到上限就不报「全书完成」：partial + stale 数量一起交给任务层。
         self.last_run_summary = {
@@ -556,7 +548,9 @@ class AnalysisService:
             "processed": len(reanalyzed),
             "reused": 0,
             "stale": stale_marked,
-            "partial": bool(stale_marked or truncated),
+            "partial": bool(stale_marked or truncated or failures),
+            "failed": len(failures),
+            "error": failures[0] if failures else "",
             "truncated": bool(truncated),
         }
         return reanalyzed
@@ -582,38 +576,20 @@ class AnalysisService:
     def _load_narrative_state_before(
         self, book_id: str, chunk
     ) -> NarrativeState:
-        """目标 chunk 之前的叙事状态（严格按 chunk 顺序取「前文」状态）。
-
-        原实现按 ``narrative_states.id`` 顺序找「当前 chunk 的前一行」：重分析
-        刚清空了目标 chunk 的状态，于是会退化成取到全库最新状态（即**后文**
-        状态，甚至是被清掉的重分析结果），上下文变成倒流。这里改为按 chunk
-        的 ``sequence`` 反查该 chunk 之前最近一条仍在库中的状态。
-        """
+        """按文本顺序读取目标块前方最近的叙事状态。"""
         from analysis_pipeline.state_manager import StateManager
 
-        rows = self.repo._rows(
-            """SELECT ns.id, ns.chunk_id FROM narrative_states ns
-               JOIN analysis_results ar
-                 ON ar.book_id = ns.book_id AND ar.chunk_id = ns.chunk_id
-               WHERE ns.book_id = ?
-               ORDER BY ns.id""",
-            (book_id,),
+        prefix = f"{book_id}:c"
+        row = self.repo._one(
+            """SELECT id, CAST(SUBSTR(chunk_id, ?) AS INTEGER) AS sequence
+               FROM narrative_states
+               WHERE book_id = ? AND SUBSTR(chunk_id, 1, ?) = ? AND sequence < ?
+               ORDER BY sequence DESC, id DESC LIMIT 1""",
+            (len(prefix) + 1, book_id, len(prefix), prefix, chunk.sequence),
         )
-        if not rows:
+        if row is None:
             return NarrativeState()
-
-        # chunk_id 形如 "<book_id>:c<sequence>"
-        def _sequence(chunk_id: str) -> int:
-            tail = re.split(r":c", str(chunk_id))[-1]
-            return int(tail) if tail.isdigit() else -1
-
-        target_seq = chunk.sequence
-        previous = [r for r in rows if _sequence(r["chunk_id"]) < target_seq]
-        if not previous:
-            return NarrativeState()
-        return StateManager.load_state_at(
-            repo=self.repo, state_id=previous[-1]["id"]
-        )
+        return StateManager.load_state_at(repo=self.repo, state_id=row["id"])
 
     def _load_active_scene_by_state(self, book_id: str, state: NarrativeState):
         if not state.current_scene_id:

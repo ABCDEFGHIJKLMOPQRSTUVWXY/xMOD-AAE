@@ -34,7 +34,7 @@ async def start_analysis(body: StartAnalysisBody):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "state": "running",
-        "phase": job.state,
+        "phase": "queued",
         "jobId": job.job_id,
         "kind": job.kind,
         "bookId": job.book_id,
@@ -56,7 +56,7 @@ async def reanalyze(body: ReanalyzeBody):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "state": "running",
-        "phase": job.state,
+        "phase": "queued",
         "jobId": job.job_id,
         "kind": job.kind,
         "bookId": body.bookId,

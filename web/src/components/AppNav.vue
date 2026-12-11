@@ -8,13 +8,14 @@ const emit = defineEmits<{ (e: 'navigate', key: NavItem['key']): void }>()
 </script>
 
 <template>
-  <nav class="app-nav">
+  <nav class="app-nav" aria-label="主导航">
     <span class="brand">xMOD-AAE</span>
     <button
       v-for="item in NAV_ITEMS"
       :key="item.key"
       class="tab"
       :class="{ active: item.key === active }"
+      :aria-current="item.key === active ? 'page' : undefined"
       type="button"
       @click="emit('navigate', item.key)"
     >
@@ -37,14 +38,17 @@ const emit = defineEmits<{ (e: 'navigate', key: NavItem['key']): void }>()
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  min-height: 54px;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 7px clamp(10px, 2.5vw, 28px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   user-select: none;
 }
 .brand {
   font-weight: 700;
-  margin-right: 12px;
+  margin-right: clamp(2px, 2vw, 18px);
   letter-spacing: 0.5px;
 }
 .tab {
@@ -60,11 +64,12 @@ const emit = defineEmits<{ (e: 'navigate', key: NavItem['key']): void }>()
   color: inherit;
 }
 .tab:hover {
-  background: rgba(128, 128, 128, 0.12);
+  background: var(--surface-soft);
 }
 .tab.active {
-  border-color: rgba(24, 160, 88, 0.55);
-  background: rgba(24, 160, 88, 0.12);
+  border-color: var(--border);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 600;
 }
 .spacer {
@@ -76,11 +81,16 @@ const emit = defineEmits<{ (e: 'navigate', key: NavItem['key']): void }>()
   border-radius: 10px;
 }
 .conn.ok {
-  color: #18a058;
+  color: var(--success);
   background: rgba(24, 160, 88, 0.12);
 }
 .conn.degraded {
-  color: #d08c30;
+  color: var(--warning);
   background: rgba(208, 140, 48, 0.14);
+}
+@media (max-width: 430px) {
+  .icon { display: none; }
+  .tab { padding-inline: 7px; }
+  .conn { padding-inline: 4px; }
 }
 </style>

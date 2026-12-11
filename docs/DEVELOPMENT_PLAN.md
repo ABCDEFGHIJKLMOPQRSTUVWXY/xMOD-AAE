@@ -1,7 +1,7 @@
 # xMOD-AAE 重构开发计划
 
 日期：2026-11-22  
-状态：计划已编制，开发任务全部待开始。本文不代表测试、迁移或功能改造已完成。  
+状态：P0—P5 全部完成（逐项状态见各任务条，末次为 P5-09），P6 可选增强未开始。  
 上位方案：[Vue Web + 本地 FastAPI 重构方案](REFACTOR_PLAN.md)。本文负责将方案拆成开发任务、依赖、交付和验收。
 
 ## 1. 执行规则
@@ -475,6 +475,15 @@ M4 验收：**通过（2026-11-24）**。新用户可只用 Web 完成配置→�
 - 交付：`RELEASE_SWITCH_REPORT.md`、备份定位信息和切换后检查单。
 - 完成条件：真实库仅在此步骤发生迁移；新操作可追溯；存在未解释数据差异时不强行切换；完成不包括自动清理备份。
 - 落地事实：`scripts/p5/switch_library.py` 提供 backup/rehearse/switch/verify；切换前 schema 7（2 本/36 章/1805 段/82 角色/7 个版本），副本演练与就地迁移均逐项保留计数、`integrity=ok`、外键 0；备份不含 `secrets.json`（凭据未动）；切换后用 Web API 复读真实库：2 本、36 章、82 角色、章节内容可读。回退=恢复备份 `store.db`（旧程序打开 v11 会被拒绝）。
+
+### P5-09 评审修复与批次收口
+
+- 状态：完成（2026-12-11 收口，交付 `docs/reports/refactor/P5_09_REVIEW_FIXES.md`；新增 Python 用例 17 条、Web 用例 8 条；全量测试与生产构建通过）；主责：后端/前端；规模：L；依赖：P5-08。
+- 范围：P5-08 切换后实际运行与评审暴露的缺陷；把原先积压在工作区、无编号的一批改动按根因收口，不含新功能与性能优化。
+- 实施：分析回填改走 `invalidate_plan` 计划重建（不再卸载播放会话）；媒体 URL 补 `contract` 查询参数；定位把「未装载」与「真越界」分成 409/400；MiMo 音色设计模式把正文与描述分离并加缓存键版本段；ffmpeg 转码显式 `-f mp3`；提示词升到 speaker-v1.1 并加固归属校验；分析进度与任务 `failed/processed` 上报；阅读器定位与设置页修复。
+- 交付：`P5_09_REVIEW_FIXES.md`（根因、改动、守护测试、验证证据、遗留项）；契约产物重新生成（`contract.v1.json`、`contract.gen.ts`，`CONTRACT_VERSION` 保持 1）。
+- 完成条件：每条修复有守护测试或可复现证据；pytest、vitest、`vue-tsc -b && vite build`、`gen_web_contract.py --check` 全部通过；工作区未提交改动清零。
+- 落地事实：批次 61 改 + 3 新增（`+1631 / -786`），连同报告与条目共 66 文件（`+1860 / -787`）；`pytest 630 passed / 1 skipped`、`vitest 23 文件 153 条`、生产构建通过、契约 `--check` exit 0（`digest=03d7d319d25bc801`）。
 
 M5 完成：G5-pre（`QT_RETIREMENT_GATE.md`）、G5-post（`P5_07_G5_POST.md`）和正式切换（`RELEASE_SWITCH_REPORT.md`）均有独立证据；真实库已在 2026-11-25 迁移到 schema 11。
 

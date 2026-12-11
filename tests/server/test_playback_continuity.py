@@ -104,6 +104,15 @@ def test_chapter_auto_advances_once(session):
     assert names.index("chapter_finished") < names.index("chapters_changed"), (
         "章末事件必须先于换章事件（前端据此收尾旧章）"
     )
+    next_state = next(data for name, data in events[names.index("chapters_changed") + 1 :]
+                      if name == "state_changed")
+    assert next_state["playing"] is True
+    assert (next_state["bookId"], next_state["chapterIndex"], next_state["chapterTitle"]) == (
+        "book-a", 1, "第二章"
+    )
+    assert next_state["chunkIndex"] == 0 and next_state["totalChunks"] == 1
+    assert next_state["version"] < next(data["version"] for name, data in events
+                                        if name == "buffering")
     assert loaded == [1]
 
     # 用上一章的票据重放结束 ACK：不得再推进一章（新代次 + 新指令）

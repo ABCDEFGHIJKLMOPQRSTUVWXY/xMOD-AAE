@@ -461,9 +461,26 @@ class PlaybackSession:
                 "error": error,
             }
 
-    def audio_path(self, index: int) -> str | None:
-        """就绪 chunk 的音频路径；未就绪/越界返回 None（端点转 404 pending）。"""
+    def audio_path(
+        self,
+        index: int,
+        *,
+        book_id: str | None = None,
+        chapter_index: int | None = None,
+        play_request_id: str | None = None,
+    ) -> str | None:
+        """校验章节和播放指令后取音频，未就绪或越界时返回 None。"""
         with self._lock:
+            if book_id is not None and (
+                self.book_id != book_id or self.chapter_index != chapter_index
+            ):
+                raise LookupError("会话章节不匹配")
+            pending = self._pending or {}
+            if play_request_id is not None and (
+                pending.get("playRequestId") != play_request_id
+                or pending.get("index") != index
+            ):
+                raise LookupError("播放指令已失效")
             if not (0 <= index < len(self.chunks)):
                 return None
             chunk = self.chunks[index]
@@ -482,9 +499,9 @@ class PlaybackSession:
         self.is_playing = True
         self.is_paused = False
 
+        self._emit_state()
         self._ensure_preload(chunk_index)
         self._begin_chunk(chunk_index)
-        self._emit_state()
 
     def _begin_chunk(self, chunk_index: int) -> bool:
         chunk = self.chunks[chunk_index]
@@ -615,27 +632,29 @@ class PlaybackSession:
         thread = self._preload_thread
         if thread is not None and thread.is_alive():
             return
+        from server.preloader import synthesize_range
+
         self._cancel_event = threading.Event()
         token = self._bump_preload_token()
-
-        def target():
-            from server.preloader import synthesize_range
-
-            synthesize_range(
+        self._preload_thread = threading.Thread(
+            target=synthesize_range,
+            args=(
                 self.chunks,
                 from_index,
                 self._cache_manager,
                 self._driver_manager,
                 self._default_driver_id,
-                speed=self.speed,
-                on_ready=lambda index: self._on_chunk_ready(index, token),
-                on_failed=lambda index: self._on_chunk_failed(index, token),
-                is_cancelled=self._cancel_event.is_set,
-                inter_chunk_sleep=0.0,
-                read_duration=None,
-            )
-
-        self._preload_thread = threading.Thread(target=target, daemon=True)
+            ),
+            kwargs={
+                "speed": self.speed,
+                "on_ready": lambda index: self._on_chunk_ready(index, token),
+                "on_failed": lambda index: self._on_chunk_failed(index, token),
+                "is_cancelled": self._cancel_event.is_set,
+                "inter_chunk_sleep": 0.0,
+                "read_duration": None,
+            },
+            daemon=True,
+        )
         self._preload_thread.start()
 
     def _cancel_preload(self) -> None:
@@ -643,7 +662,8 @@ class PlaybackSession:
         self._bump_preload_token()
         self._cancel_event.set()
         thread = self._preload_thread
-        if thread is not None and thread.is_alive():
+        self._preload_thread = None
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=1.0)
 
     # ── 协议：版本 / 代次 / 客户端 / 指令 ────────────────────────
@@ -753,6 +773,11 @@ class PlaybackSession:
             {
                 "playing": self.is_playing,
                 "paused": self.is_paused,
+                "bookId": self.book_id or None,
+                "chapterIndex": self.chapter_index,
+                "chapterTitle": self.chapter_title,
+                "chunkIndex": self.chunk_index,
+                "totalChunks": len(self.chunks),
                 # P4 复核：接管后旧标签页必须知道控制权已换人，否则它本地
                 # 音频会继续出声（服务端无法直接命令浏览器停播）。
                 "activeClientId": self.active_client_id,
@@ -777,11 +802,11 @@ class PlaybackSession:
 
     def _emit_play(self, chunk: SessionChunk) -> None:
         self._switch_audio(getattr(chunk, "mp3_path", "") or None)
+        play_request_id = uuid.uuid4().hex[:12]
         url = (
             f"/api/audio/books/{self.book_id}/chapters/{self.chapter_index}"
-            f"/chunks/{chunk.index}"
+            f"/chunks/{chunk.index}?playRequestId={play_request_id}"
         )
-        play_request_id = uuid.uuid4().hex[:12]
         audio_chunk_id = self._audio_chunk_id(chunk)
         # 当前待确认指令：ACK 的 sessionId/generation/playRequestId 必须与它一致
         self._pending = {

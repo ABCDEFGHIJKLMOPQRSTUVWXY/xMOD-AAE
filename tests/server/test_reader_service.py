@@ -124,6 +124,22 @@ def test_reader_view_to_session_chunk_keeps_driver(reader_ctx):
     assert {c.driver_id for c in session_chunks} <= {"edge-tts", "mimo"}
 
 
+def test_dialogue_without_character_voice_uses_full_narrator_settings(reader_ctx):
+    from text_processor.dialogue import DialogueSegment
+
+    svc = reader_ctx["service"]
+    prompt = {"voice_description": "平稳清晰的女声"}
+    chunks = svc._build_chunks(
+        [[DialogueSegment(text="你好。", is_dialogue=True, speaker="尚未配音的角色")]],
+        {"_narrator_": "冰糖"},
+        {"_narrator_": {"driver": "mimo", "voice_params": prompt}},
+    )
+    assert len(chunks) == 1
+    assert chunks[0]["driver"] == "mimo"
+    assert chunks[0]["voiceId"] == "冰糖"
+    assert chunks[0]["voiceParams"] == prompt
+
+
 def test_chunk_invariants(reader_ctx):
     svc = reader_ctx["service"]
     data = svc.open_book(BOOK_ID)

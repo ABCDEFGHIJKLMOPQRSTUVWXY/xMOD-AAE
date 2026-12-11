@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """驱动与音色注册表覆盖（此前 edge_tts_driver / mimo_driver / voice_registry
 全部零测试引用）。全部为纯逻辑断言，不发网络请求。"""
+import base64
+
+import httpx
 import pytest
 
 from tts_engine import voice_registry
@@ -66,6 +69,52 @@ def test_mimo_metadata_and_default_voice():
     assert driver.get_default_narrator_voice() == "Chloe"
     voices = driver.get_voices()
     assert any(v["name"] == "Chloe" for v in voices)
+    assert {v["name"] for v in voices if v["locale"] == "zh-CN"} == {
+        "冰糖", "茉莉", "苏打", "白桦",
+    }
+
+
+@pytest.mark.parametrize(
+    ("params", "model", "user_message", "audio"),
+    [
+        (
+            {"voice_description": "  年轻男声，自然轻声。  "},
+            "mimo-v2.5-tts-voicedesign",
+            "年轻男声，自然轻声。",
+            {"format": "wav", "optimize_text_preview": False},
+        ),
+        (
+            {"voice_description": "  "},
+            "mimo-v2.5-tts",
+            "请朗读以下文本",
+            {"format": "wav", "voice": "Chloe"},
+        ),
+    ],
+)
+def test_mimo_sends_original_text_separately_from_voice_description(
+    monkeypatch, params, model, user_message, audio
+):
+    driver = MiMoTTSDriver(get_settings=lambda key, default="": "sk-x")
+    spoken = "  『这句不润色。』她笑了。\n下一行。  "
+
+    def post(url, *, json, headers, timeout):
+        assert json == {
+            "model": model,
+            "messages": [
+                {"role": "user", "content": user_message},
+                {"role": "assistant", "content": spoken},
+            ],
+            "audio": audio,
+        }
+        encoded = base64.b64encode(b"test audio").decode()
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"audio": {"data": encoded}}}]},
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert driver._request_audio(spoken, "Chloe", params) == b"test audio"
 
 
 # ── 工厂与注册表接通 ─────────────────────────────────────────────

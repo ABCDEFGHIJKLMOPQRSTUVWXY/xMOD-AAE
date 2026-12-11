@@ -4,6 +4,7 @@
 // 只负责展示与发事件；写入由 ReaderPage 调用 store/service（避免面板各自发请求）。
 import { computed } from 'vue'
 import type { Character } from '../api/types'
+import { MIMO_DRIVER, voiceDescription } from '../app/mimoVoice'
 import { sortCharacters } from './characters'
 
 const props = defineProps<{ characters: Character[] }>()
@@ -37,7 +38,10 @@ function aliasesOf(character: Character): string {
       </div>
       <div v-if="aliasesOf(character)" class="aliases">别名：{{ aliasesOf(character) }}</div>
       <div class="line">
-        <span v-if="character.voice_id" class="voice">{{ character.voice_id }}</span>
+        <span v-if="character.driver === MIMO_DRIVER && voiceDescription(character.voice_params)"
+          class="voice" :title="voiceDescription(character.voice_params)"
+        >MiMo 音色设计</span>
+        <span v-else-if="character.voice_id" class="voice">{{ character.voice_id }}</span>
         <span v-else class="voice missing">未配音</span>
         <span class="actions">
           <button type="button" title="改名（音色不变）" @click="emit('rename', character)">改名</button>
@@ -77,7 +81,7 @@ function aliasesOf(character: Character): string {
   cursor: pointer;
 }
 .empty {
-  color: #999;
+  color: var(--muted);
   font-size: 13px;
   padding: 4px 12px;
 }
@@ -96,20 +100,20 @@ function aliasesOf(character: Character): string {
   font-weight: 600;
 }
 .role {
-  color: #888;
+  color: var(--muted);
 }
 .aliases {
   font-size: 12px;
-  color: #7a8a99;
+  color: var(--muted);
   margin-top: 2px;
 }
 .voice {
-  color: #18a058;
+  color: var(--success);
   font-size: 12px;
   word-break: break-all;
 }
 .voice.missing {
-  color: #d08c30;
+  color: var(--warning);
 }
 .actions {
   margin-left: auto;

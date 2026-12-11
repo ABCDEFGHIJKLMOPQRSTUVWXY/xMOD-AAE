@@ -8,6 +8,7 @@
 // 新旧任务判定统一走 app/events 的 mergeAnalysisStatus（旧 job 终态不覆盖新任务）。
 import { defineStore } from 'pinia'
 import { describeError } from '../app/errors'
+import { isActivePhase, isTerminalPhase } from '../app/analysisPhases'
 import { mergeAnalysisStatus } from '../app/events'
 import { apiGet, apiPost } from '../api/client'
 import type {
@@ -31,7 +32,7 @@ export const useAnalysisStore = defineStore('analysis', {
   }),
 
   getters: {
-    running: (s) => s.status.state === 'running',
+    running: (s) => s.status.phase ? isActivePhase(s.status.phase) : s.status.state === 'running',
     /** 是否处于「已请求取消、等线程退出」：不能显示成已停止。 */
     cancelling: (s) => s.status.phase === 'cancelling',
     terminal: (s) =>
@@ -42,8 +43,10 @@ export const useAnalysisStore = defineStore('analysis', {
 
   actions: {
     async refresh(): Promise<AnalysisStatus> {
+      const before = this.status
       try {
-        this.status = await apiGet<AnalysisStatus>('/analysis/status')
+        const snapshot = await apiGet<AnalysisStatus>('/analysis/status')
+        if (this.status === before) this.status = snapshot
       } catch (error) {
         // 状态查询失败不能把界面伪装成 idle（那会让用户以为任务消失）。
         if (this.status.state === 'idle') {
@@ -77,19 +80,22 @@ export const useAnalysisStore = defineStore('analysis', {
 
     /** 启动响应直接落地，避免等下一次事件/轮询才显示新 jobId。 */
     adopt(started: AnalysisStartResponse): void {
-      this.status = {
-        ...this.status,
-        state: started.state,
-        phase: started.phase,
-        jobId: started.jobId,
-        kind: started.kind,
-        bookId: started.bookId,
+      if (this.status.jobId === started.jobId) {
+        const { current, total, message } = this.status
+        this.status = this.status.phase
+          ? { ...started, ...this.status }
+          : { ...started, current, total, message }
+      } else {
+        this.status = { ...started }
       }
     },
 
     async cancel(): Promise<AnalysisStatus> {
+      const before = this.status
       try {
-        this.status = await apiPost<AnalysisStatus>('/analysis/cancel')
+        const snapshot = await apiPost<AnalysisStatus>('/analysis/cancel')
+        if (this.status === before) this.status = snapshot
+        else if (snapshot.jobId === this.status.jobId) this.applyStatus(snapshot)
       } catch (error) {
         useUiStore().reportError(error, '取消分析失败')
       }
@@ -101,7 +107,7 @@ export const useAnalysisStore = defineStore('analysis', {
       const merged = mergeAnalysisStatus(this.status, event)
       if (!merged) return false
       this.status = merged
-      if (this.status.state !== 'running') this.stopPolling()
+      if (!this.running) this.stopPolling()
       return true
     },
 
@@ -114,6 +120,7 @@ export const useAnalysisStore = defineStore('analysis', {
       message: string
     }): boolean {
       if (this.status.jobId && this.status.jobId !== event.jobId) return false
+      if (isTerminalPhase(this.status.phase) || event.current < (this.status.current ?? 0)) return false
       this.status = {
         ...this.status,
         jobId: event.jobId,
@@ -134,12 +141,16 @@ export const useAnalysisStore = defineStore('analysis', {
         bookId: event.bookId,
         resultCount: event.count,
       }
-      useUiStore().notify(
-        'success',
-        event.kind === 'reanalyze'
-          ? `局部重分析完成：${event.count} 个结果`
-          : `角色分析完成：${event.count} 个角色`,
-      )
+      if (this.status.phase === 'partial') {
+        useUiStore().notify('warning', this.status.message || '分析部分完成')
+      } else {
+        useUiStore().notify(
+          'success',
+          event.kind === 'reanalyze'
+            ? `局部重分析完成：${event.count} 个结果`
+            : `角色分析完成：${event.count} 个角色`,
+        )
+      }
     },
 
     /** 实时连接断开时才开始轮询；连接恢复后 stopPolling。 */
@@ -152,7 +163,7 @@ export const useAnalysisStore = defineStore('analysis', {
       this.polling = true
       this.timer = window.setInterval(async () => {
         await this.refresh()
-        if (this.status.state !== 'running') this.stopPolling()
+        if (!this.running) this.stopPolling()
       }, intervalMs)
     },
 

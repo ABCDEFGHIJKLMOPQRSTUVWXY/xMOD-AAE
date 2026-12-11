@@ -56,6 +56,23 @@ beforeEach(() => {
 })
 
 describe('CharacterEditDialog', () => {
+  it('previews and saves the same MiMo voice description', async () => {
+    settingsStub.driverVoices.mockResolvedValueOnce({ id: 'mimo', defaultNarratorVoice: 'Chloe', voices: [{ name: 'Chloe' }] })
+    const wrapper = mount(CharacterEditDialog, {
+      props: {
+        character: { ...character, driver: 'mimo', voice_id: 'Chloe', voice_params: { rate: 1 } },
+        drivers: [{ id: 'mimo', voiceCount: 1, defaultNarratorVoice: 'Chloe' }],
+        currentDriver: 'mimo',
+      },
+    })
+    await flushPromises()
+    await wrapper.get('#char-voice-description').setValue('声音低沉，语速偏慢')
+    await wrapper.findAll('button').find((node) => node.text() === '试听')!.trigger('click')
+    const voice = { driver: 'mimo', voiceId: 'Chloe', voiceParams: { rate: 1, voice_description: '声音低沉，语速偏慢' } }
+    expect(settingsStub.previewVoice).toHaveBeenCalledWith(expect.objectContaining(voice))
+    await wrapper.findAll('button').find((node) => node.text() === '保存')!.trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ name: '张三', ...voice })
+  })
   it('saves the edited name, driver and voice', async () => {
     const wrapper = mount(CharacterEditDialog, {
       props: {

@@ -9,6 +9,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
+from server.analysis_jobs import DefaultJobPublisher
 from src.server.app import create_app
 from src.server.config import ServerConfig
 from src.server.deps import get_deps, reset_deps
@@ -143,11 +144,36 @@ def test_audio_endpoint_serves_ready_file(env):
     resp = client.get(f"/api/audio/books/{BOOK_ID}/chapters/0/chunks/0")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "audio/mpeg"
+    assert resp.headers["cache-control"] == "no-store"
     assert resp.content == b"\xff\xfb\x90\x00" * 64
 
     # 会话章节不匹配 → 404（防止越权取其他章音频）
     other = client.get(f"/api/audio/books/{BOOK_ID}/chapters/1/chunks/0")
     assert other.status_code == 404
+
+
+def test_audio_request_cannot_read_replaced_chunk_at_same_index(env, tmp_path):
+    client, _ctx, session = env
+    client.post("/api/playback/load", json={"bookId": BOOK_ID, "chapterIndex": 0})
+    url = f"/api/audio/books/{BOOK_ID}/chapters/0/chunks/0"
+    chunk = session.chunks[0]
+
+    def start(label, content):
+        path = tmp_path / f"{label}.mp3"
+        path.write_bytes(content)
+        chunk.mp3_path = str(path)
+        chunk.ready_event.set()
+        response = client.post("/api/playback/play", json={})
+        return {"playRequestId": response.json()["pendingPlayRequestId"]}
+
+    old = start("old", b"previous audio")
+    assert client.get(url, params=old).content == b"previous audio"
+    client.post("/api/playback/stop")
+    current = start("new", b"new audio")
+
+    assert old != current
+    assert client.get(url, params=old).status_code == 404
+    assert client.get(url, params=current).content == b"new audio"
 
 
 def test_next_prev_walk_chunks(env):
@@ -213,12 +239,45 @@ def test_ack_audio_error_stops_playback(env):
 
 
 def test_seek_out_of_range_rejected(env):
-    client, _ctx, _session = env
+    client, _ctx, session = env
     client.post(
         "/api/playback/load", json={"bookId": BOOK_ID, "chapterIndex": 0}
     )
+    total = session.snapshot().total_chunks
     resp = client.post("/api/playback/seek", json={"index": 999})
     assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "越界" in detail
+    assert "999" in detail and str(total) in detail, "越界消息要带上实际范围"
+
+
+def test_seek_without_loaded_chapter_conflicts(env):
+    """未装载章节不是参数错误：回 409，前端据此重新 load（勿报「chunk 越界」）。"""
+    client, _ctx, session = env
+    assert session.snapshot().loaded is False
+    resp = client.post("/api/playback/seek", json={"index": 0})
+    assert resp.status_code == 409
+    assert "未加载章节" in resp.json()["detail"]
+
+
+def test_analysis_result_refresh_keeps_session_usable(env):
+    """分析落地后会话仍在装载：随后点击定位不得 400「chunk 越界」（事故回归）。
+
+    事故链：apply_results 调 session.unload() → 服务端 chunks 清空、前端快照仍
+    loaded=true → ensurePlaybackLoaded 不发 load → seek 撞空章节。
+    """
+    client, _ctx, session = env
+    client.post("/api/playback/load", json={"bookId": BOOK_ID, "chapterIndex": 0})
+    assert session.snapshot().loaded is True
+
+    publisher = DefaultJobPublisher(lambda *args: None)
+    publisher.apply_results(BOOK_ID, [], get_deps())
+
+    after = session.snapshot()
+    assert after.loaded is True, "分析后不得卸载会话（前端快照会 stale）"
+    assert after.total_chunks > 0, "必须按新音色重建 chunk 列表"
+    resp = client.post("/api/playback/seek", json={"index": 0})
+    assert resp.status_code == 200, resp.text
 
 
 def test_speed_volume_persist(env):

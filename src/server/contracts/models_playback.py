@@ -168,13 +168,18 @@ class PlaybackProgressEvent(PlaybackEventEnvelope):
 
 
 class PlaybackStateEvent(PlaybackEventEnvelope):
-    """播放状态变化；带当前活动客户端，接管时旧标签页据此让出声音。"""
+    """播放状态、当前章节和活动客户端。"""
 
     model_config = ConfigDict(title="PlaybackStateEvent")
 
     playing: bool
     paused: bool
     activeClientId: str | None = None
+    bookId: str | None = None
+    chapterIndex: int | None = None
+    chapterTitle: str | None = None
+    chunkIndex: int | None = None
+    totalChunks: int | None = None
 
 
 class PlaybackErrorEvent(PlaybackEventEnvelope):

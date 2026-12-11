@@ -331,10 +331,11 @@ src/server/contracts/*.py  ──contract_schema()──▶ docs/contracts/schem
 - 重新生成：`python scripts/gen_web_contract.py`；只校验：`--check`（到达 redeye
   视 CI 与 `tests/test_contracts.py::test_contract_artifacts_are_current`）。
 
-**版本协商**：客户端在每个 HTTP 请求带 `X-Contract-Version`，EventSource 走
-`?contract=`。服务端只接受与 `CONTRACT_VERSION` 相等的自报版本，否则在进入端点前
-返回 409 `contract_mismatch`；**不带**版本视为 legacy 客户端并放行（旧 Qt/旧 Web
-构建的过渡窗口）。因此：只增字段不升版本；删字段、改语义、改事件载荷必须升版本，
+**版本协商**：客户端在每个 HTTP 请求带 `X-Contract-Version`；发不出自定义请求头的
+两类客户端一律走 `?contract=`——EventSource（`/api/events`）与 `<audio src>`
+（`/api/audio/...`，由 `withToken()` 统一补参）。服务端只接受与 `CONTRACT_VERSION`
+相等的自报版本，否则在进入端点前返回 409 `contract_mismatch`；**不带**版本按
+`LEGACY_CLIENTS_ALLOWED=False` 一律拒绝（P5-06 已关闭过渡窗口）。因此：只增字段不升版本；删字段、改语义、改事件载荷必须升版本，
 旧客户端会被明确拒绝，而不是收到形状错误的数据。
 
 **本轮冻结范围**：books/chapters/reader/characters（含请求体）、analysis 任务状态与

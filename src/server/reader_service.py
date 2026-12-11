@@ -107,9 +107,9 @@ def _load_narrator_default(
         params = json.loads(
             store.get_setting("narrator_voice_params", "{}") or "{}"
         )
-    except json.JSONDecodeError:
+    except (TypeError, json.JSONDecodeError):
         params = {}
-    return driver_id, voice, (params or None)
+    return driver_id, voice, (params or None) if isinstance(params, dict) else None
 
 
 def _current_driver_id(store) -> str:
@@ -466,6 +466,7 @@ class ReaderService:
         from tts_engine.segment_builder import build
 
         default_driver = self.current_driver_id
+        narrator_meta = voice_meta.get("_narrator_", {})
         chunks: list[dict] = []
         index = 0
         for para_idx, segs in enumerate(paragraph_segments):
@@ -473,7 +474,7 @@ class ReaderService:
                 continue
             para_chunks = build(segs, voice_map, char_offset=0)
             for c in para_chunks:
-                meta = voice_meta.get(c.speaker) or {}
+                meta = voice_meta.get(c.speaker) or narrator_meta
                 driver = meta.get("driver") or default_driver
                 chunks.append(
                     {

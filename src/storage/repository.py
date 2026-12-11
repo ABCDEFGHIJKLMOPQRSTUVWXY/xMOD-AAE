@@ -328,6 +328,27 @@ class AnalysisRepository(TransactionalStorage):
             (book_id,),
         )
 
+    def recent_dialogue_speakers(self, book_id: str, before: int, limit: int = 5) -> list[str]:
+        rows = self._rows(
+            """SELECT COALESCE(NULLIF(c.canonical_name, ''), c.name) AS name
+               FROM segments s JOIN chapters ch ON ch.id = s.chapter_id
+               JOIN characters c ON c.id = s.speaker_id AND c.book_id = ch.book_id
+               WHERE ch.book_id = ? AND s.type = 'dialogue' AND s.global_end <= ?
+               ORDER BY s.global_end DESC, s.id DESC LIMIT ?""",
+            (book_id, before, limit),
+        )
+        return [row["name"] for row in reversed(rows)]
+
+    def dialogue_segments_starting_in(self, book_id: str, start: int, end: int) -> list[dict]:
+        return self._rows(
+            """SELECT s.*, c.chapter_index
+               FROM segments s JOIN chapters c ON c.id = s.chapter_id
+               WHERE c.book_id = ? AND s.type = 'dialogue'
+                 AND s.global_start >= ? AND s.global_start < ?
+               ORDER BY s.global_start, s.id""",
+            (book_id, start, end),
+        )
+
     def resolve_segment(self, book_id: str, segment_id: str) -> dict | None:
         """按程序生成的 segment_id（"ch{index}:p{para}:s{span}"）查段。"""
         parts = segment_id.split(":")
@@ -468,17 +489,21 @@ class AnalysisRepository(TransactionalStorage):
             raise RepositoryWriteError("add_alias", exc) from exc
 
     def get_alias(self, book_id: str, alias: str) -> dict | None:
-        return self._one(
-            """SELECT a.*, c.name AS canonical_name
+        rows = self.find_aliases(book_id, alias)
+        return rows[0] if rows else None
+
+    def find_aliases(self, book_id: str, alias: str) -> list[dict]:
+        return self._rows(
+            """SELECT a.*, COALESCE(NULLIF(c.canonical_name, ''), c.name) AS canonical_name
                FROM character_aliases a
                JOIN characters c ON c.id = a.character_id
-               WHERE c.book_id = ? AND a.alias = ?""",
+               WHERE c.book_id = ? AND a.alias = ? ORDER BY a.id""",
             (book_id, alias),
         )
 
     def list_aliases(self, book_id: str) -> list[dict]:
         return self._rows(
-            """SELECT a.*, c.name AS canonical_name
+            """SELECT a.*, COALESCE(NULLIF(c.canonical_name, ''), c.name) AS canonical_name
                FROM character_aliases a
                JOIN characters c ON c.id = a.character_id
                WHERE c.book_id = ? ORDER BY a.id""",

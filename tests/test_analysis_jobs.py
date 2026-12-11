@@ -134,6 +134,21 @@ def test_second_start_is_rejected_while_running(env):
     assert manager.wait_for_idle(5)
 
 
+def test_partial_job_reports_unpublished_chunks(env):
+    _store, repo_factory, emit, _events = env
+
+    def run(**kwargs):
+        kwargs["progress"](4, 4, "正在汇总")
+        return {"result_count": 2, "partial": True, "failed": 1}
+
+    manager = _manager(repo_factory, emit, SimpleNamespace(run=run))
+    manager.start_full("b1")
+    assert manager.wait_for_idle(5)
+    status = manager.status()
+    assert status["phase"] == "partial"
+    assert "1 个文本块未通过校验" in status["message"]
+
+
 def test_cancel_marks_cancelling_then_cancelled_and_frees_slot(env):
     _store, repo_factory, emit, _events = env
     publisher = StubPublisher("wait_cancel")
@@ -203,6 +218,7 @@ class _Playback:
     def __init__(self, book_id: str = "b1") -> None:
         self.book_id = book_id
         self.unloaded = 0
+        self.invalidated: list[str] = []
 
     def is_loaded(self, book_id: str) -> bool:
         return bool(book_id) and self.book_id == book_id
@@ -210,6 +226,17 @@ class _Playback:
     def unload(self) -> None:
         self.unloaded += 1
         self.book_id = ""
+
+    def invalidate_plan(self, rebuild=None, reason: str = "") -> dict:
+        self.invalidated.append(reason)
+        return {
+            "rebuilt": rebuild is not None,
+            "reason": reason,
+            "bookId": self.book_id,
+            "chapterIndex": 0,
+            "chunkIndex": 0,
+            "error": None,
+        }
 
 
 class _Driver:
@@ -230,8 +257,8 @@ class _DriverManager:
         return _Driver()
 
 
-def test_apply_results_unloads_loaded_playback(env):
-    """分析完成替换正文后：只经 unload() 清空会话，不直改私有字段。"""
+def test_apply_results_rebuilds_plan_without_unloading(env):
+    """分析完成只重建计划、不卸载会话：前端快照不会 stale（seek 400 事故回归）。"""
     store, _repo_factory, emit, events = env
     playback = _Playback("b1")
     deps = SimpleNamespace(
@@ -243,5 +270,24 @@ def test_apply_results_unloads_loaded_playback(env):
 
     DefaultJobPublisher(emit).apply_results("b1", [], deps)
 
-    assert playback.unloaded == 1
+    assert playback.invalidated == ["analysis"], "必须按新音色重建计划"
+    assert playback.unloaded == 0, "卸载会让死会话与前端快照脱节"
     assert any(name == "chapters_changed" for name, _data in events)
+    assert any(name == "playback_plan_invalidated" for name, _data in events)
+
+
+def test_apply_results_leaves_other_books_playback_alone(env):
+    """当前装载的是别的书：不碰它的播放会话。"""
+    store, _repo_factory, emit, events = env
+    playback = _Playback("other-book")
+    deps = SimpleNamespace(
+        store=store,
+        playback=playback,
+        driver_manager=_DriverManager(),
+        current_driver_id="edge-tts",
+    )
+
+    DefaultJobPublisher(emit).apply_results("b1", [], deps)
+
+    assert playback.invalidated == []
+    assert playback.unloaded == 0

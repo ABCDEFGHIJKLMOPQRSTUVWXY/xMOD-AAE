@@ -114,15 +114,20 @@ class DefaultJobPublisher:
             if cancel_check():
                 raise JobCancelled()
 
-            self.apply_results(job.book_id, profiles, deps)
             summary = getattr(service, "last_run_summary", {}) or {}
-            # P2-06：达到传播/费用上限时不报全书完成，交给任务层落 partial。
+            failed = int(summary.get("failed") or 0)
+            processed = int(summary.get("processed") or 0)
+            reused = int(summary.get("reused") or 0)
+            if failed and not (processed or reused):
+                raise RuntimeError(f"{failed} 个文本块未通过分析校验。{summary.get('error') or ''}")
+            self.apply_results(job.book_id, profiles, deps)
             return {
                 "result_count": max(result_count, len(profiles)),
                 "partial": bool(summary.get("partial")),
                 "stale": int(summary.get("stale", 0) or 0),
-                "processed": int(summary.get("processed", 0) or 0),
-                "reused": int(summary.get("reused", 0) or 0),
+                "failed": failed,
+                "processed": processed,
+                "reused": reused,
             }
         finally:
             repo.close()
@@ -191,9 +196,34 @@ class DefaultJobPublisher:
 
         self._emit("characters_updated", {"bookId": book_id})
         self._emit("chapters_changed", {"bookId": book_id})
+        self._refresh_playback(book_id, deps)
+
+    def _refresh_playback(self, book_id: str, deps: AppDeps) -> None:
+        """按新音色重建当前章的播放计划，**不卸载**会话。
+
+        分析只改角色/音色/对白归属，正文没变。旧实现调 ``session.unload()``：
+        服务端清空 ``book_id/chunks``，但前端本地快照仍是 ``loaded=true``，
+        ``ensurePlaybackLoaded`` 因此判定「已装载」而不发 load，下一次点击定位就
+        撞上空章节 → 400「chunk 越界」（2026-11-26 实际事故）。改为
+        ``PlaybackSession.invalidate_plan``：保留书/章/句序号，用新音色重建 chunk
+        列表，并广播 ``playback_plan_invalidated`` 让前端刷新快照、停掉旧音频。
+        """
         session = deps.playback
-        if session is not None and session.is_loaded(book_id):
-            session.unload()  # 分析结果已替换正文：停播并清空装载状态
+        if session is None or not session.is_loaded(book_id):
+            return
+        from .reader_service import ReaderService
+
+        reader = ReaderService(deps)
+        try:
+            session.invalidate_plan(
+                rebuild=lambda bid, chapter: reader.build_chapter_view(bid, chapter),
+                reason="analysis",
+            )
+        except Exception:  # noqa: BLE001 - 计划重建失败不该让分析发布整体失败
+            traceback.print_exc()
+        self._emit(
+            "playback_plan_invalidated", {"reason": "analysis", "keys": ["analysis"]}
+        )
 
 
 class AnalysisJobManager:
@@ -460,13 +490,17 @@ class AnalysisJobManager:
             if self.cancel_check(job):
                 self._finish(job, "cancelled")
             elif outcome.get("partial"):
+                failed = int(outcome.get("failed") or 0)
+                stale = int(outcome.get("stale") or 0)
+                details = []
+                if failed:
+                    details.append(f"{failed} 个文本块未通过校验")
+                if stale:
+                    details.append(f"{stale} 个文本块待更新")
                 self._finish(
                     job,
                     "partial",
-                    message=(
-                        f"分析部分完成：{job.result_count} 个角色，"
-                        f"{int(outcome.get('stale') or 0)} 块标记 stale"
-                    ),
+                    message="，".join(["已发布部分分析结果", *details]),
                 )
             else:
                 self._finish(

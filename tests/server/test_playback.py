@@ -210,9 +210,14 @@ def test_auto_advance_waits_for_next_chunk(session, events):
 
     assert session._waiting_start == 1
     assert len(events.by("play")) == 1
+    play = events.by("play")[0]
     _event(
-        events.by("play")[0],
-        {"index": 0, "url": "/api/audio/books//chapters/0/chunks/0", "rate": 1.0},
+        play,
+        {
+            "index": 0,
+            "url": f"/api/audio/books//chapters/0/chunks/0?playRequestId={play['playRequestId']}",
+            "rate": 1.0,
+        },
         dynamic=("playRequestId", "audioChunkId"),
     )
 
@@ -234,7 +239,8 @@ def test_playback_completes_at_end_of_chunks(session, events):
     assert events.by("playback_finished") == [None]
     _event(
         events.by("state_changed")[-1],
-        {"playing": False, "paused": False, "activeClientId": ""},
+        {"playing": False, "paused": False, "activeClientId": "", "bookId": None,
+         "chapterIndex": 0, "chapterTitle": "", "chunkIndex": 0, "totalChunks": 1},
     )
 
 
@@ -311,7 +317,8 @@ def test_stop_clears_waiting_and_state(session, events):
     assert not session.is_playing and not session.is_paused
     _event(
         events.by("state_changed")[-1],
-        {"playing": False, "paused": False, "activeClientId": ""},
+        {"playing": False, "paused": False, "activeClientId": "", "bookId": None,
+         "chapterIndex": 0, "chapterTitle": "", "chunkIndex": 0, "totalChunks": 1},
     )
 
 

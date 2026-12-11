@@ -14,18 +14,22 @@ _API_URL = "https://api.xiaomimimo.com/v1/chat/completions"
 _MODEL_BUILTIN = "mimo-v2.5-tts"
 _MODEL_VOICEDESIGN = "mimo-v2.5-tts-voicedesign"
 
-# 内置精品音色。官方文档目前仅公开示例音色 `Chloe`，
-# 完整中文音色列表需向小米官方确认后补全。
-# TODO: 向官方确认完整内置音色列表后替换为全量数据。
-_MIMO_VOICES: list[dict] = [
-    {
-        "name": "Chloe",
-        "gender": "Female",
-        "locale": "zh-CN",
-        "age_group": "YoungAdult",
-        "description": "MiMo 内置音色 - Chloe",
-    },
-]
+# https://mimo.mi.com/static/docs/quick-start/usage-guide/audio/speech-synthesis-v2.5.md
+_MIMO_VOICES = (
+    ("mimo_default", None, None),
+    ("冰糖", "Female", "zh-CN"),
+    ("茉莉", "Female", "zh-CN"),
+    ("苏打", "Male", "zh-CN"),
+    ("白桦", "Male", "zh-CN"),
+    ("Mia", "Female", "en"),
+    ("Chloe", "Female", "en"),
+    ("Milo", "Male", "en"),
+    ("Dean", "Male", "en"),
+)
+
+
+def get_voice_description(voice_params: dict | None) -> str:
+    return str((voice_params or {}).get("voice_description") or "").strip()
 
 
 class MiMoTTSDriver(TTSDriver):
@@ -47,7 +51,10 @@ class MiMoTTSDriver(TTSDriver):
     requires_api_key = True
 
     def get_voices(self) -> list[dict]:
-        return list(_MIMO_VOICES)
+        return [
+            {"name": name, "gender": gender, "locale": locale}
+            for name, gender, locale in _MIMO_VOICES
+        ]
 
     def get_default_narrator_voice(self) -> str:
         return "Chloe"
@@ -136,14 +143,15 @@ class MiMoTTSDriver(TTSDriver):
         if not api_key:
             raise RuntimeError("MiMo API key not configured")
 
-        voice_description = str((voice_params or {}).get("voice_description", "") or "").strip()
+        voice_description = get_voice_description(voice_params)
         if voice_description:
             model = _MODEL_VOICEDESIGN
             messages = [
                 {"role": "user", "content": voice_description},
                 {"role": "assistant", "content": text},
             ]
-            audio = {"format": "wav", "optimize_text_preview": True}
+            # MiMo 会在开启该选项时润色 assistant 文本，朗读需保留原文。
+            audio = {"format": "wav", "optimize_text_preview": False}
         else:
             model = _MODEL_BUILTIN
             messages = [

@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 from analysis_pipeline.candidates import ResolutionPreview
-from analysis_pipeline.models import AnalysisResult, ContextWindow, NewCharacter, SpeakerAssignment
+from analysis_pipeline.models import ActiveCharacter, AnalysisResult, ContextWindow, NewCharacter, SpeakerAssignment
 from analysis_pipeline.resolution import CharacterResolver
 from analysis_pipeline.validator import Validator
 from character_engine.character_store import CharacterStore
@@ -60,6 +60,7 @@ def harness(tmp_path, monkeypatch):
     holder: dict = {}
 
     def call_llm(messages, system_prompt=None, timeout_sec=None):
+        holder["prompt"] = messages[0]["content"]
         return holder["response"]
 
     pipeline = AnalysisPipeline(repo, call_llm=call_llm)
@@ -180,6 +181,57 @@ def test_preview_does_not_create_characters(harness):
     created, _ = resolver.resolve("李耀", confidence=0.95)
     assert created is not None
     assert _counts(db_path)["characters"] == before + 1, "只有发布阶段才分配正式 ID"
+
+
+def test_assignment_validates_offered_id_and_uses_original_text(harness):
+    _db_path, repo, pipeline, chunk, context, holder = harness
+    li = repo.get_or_create_character("b1", "李耀")
+    zhang = repo.get_or_create_character("b1", "张三")
+    repo.add_alias(li, "小李")
+    repo.add_alias(zhang, "小李")
+    context.active_characters = [ActiveCharacter(li, "李耀"), ActiveCharacter(zhang, "张三")]
+    row = repo.get_dialogue_segments("b1")[0]
+    dialogue = {
+        "segment_id": f"ch0:p{row['para_index']}:s{row['span_index']}",
+        "speaker_id": f"char_{zhang}",
+        "speaker_name": "小李",
+        "confidence": 0.98,
+        "text": "模型改写的句子",
+    }
+    holder["response"] = {"block_summary": "李耀回院子", "dialogues": [dialogue]}
+
+    prepared = pipeline.compute_chunk(chunk, context)
+    assignment = prepared.candidate.dialogues[0]
+    assert (assignment.speaker_id, assignment.speaker_name) == (zhang, "张三")
+    assert assignment.text == row["text"]
+
+    dialogue["speaker_name"] = "李耀"
+    prepared = pipeline.compute_chunk(chunk, context)
+    assignment = prepared.candidate.dialogues[0]
+    assert (assignment.speaker_id, assignment.speaker_name) == (None, "未知")
+    assert prepared.previews[0].reason == "speaker_id_conflict"
+
+
+def test_prompt_markers_survive_normalized_paragraph_separators(harness):
+    _db_path, repo, pipeline, _chunk, _context, holder = harness
+    source = "第一章 小村\n\n张三回到院子。\n\n\n嗯。\n\n   李四说道“欢迎回家。”然后笑了。"
+    repo.sync_book_structure("b1", parse_book_text(source))
+    chunk = pipeline.build_chunks("b1")[0]
+    row = repo.get_dialogue_segments("b1")[0]
+    holder["response"] = {
+        "block_summary": "回家",
+        "dialogues": [{
+            "segment_id": f"ch0:p{row['para_index']}:s{row['span_index']}",
+            "speaker_name": "李四",
+            "confidence": 0.95,
+        }],
+    }
+
+    prepared = pipeline.compute_chunk(chunk, ContextWindow(chunk=chunk))
+
+    marked = holder["prompt"].split("【当前分析块】\n", 1)[1].split("\n\n【对白清单】", 1)[0]
+    assert marked == chunk.text.replace("欢迎回家。", "【对话1】欢迎回家。【/对话】")
+    assert prepared.candidate.dialogues[0].text == "欢迎回家。"
 
 
 class _StubRepo:

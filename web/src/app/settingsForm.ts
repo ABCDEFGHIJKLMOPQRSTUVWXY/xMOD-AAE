@@ -72,14 +72,14 @@ export interface PatchInput {
 export type SettingsPatch = Record<string, string | number | null>
 
 function text(form: Record<string, string>, key: string): string {
-  return form[key] ?? ''
+  return String(form[key] ?? '')
 }
 
 /** 变化过的键（含密钥三态与音色参数 JSON），用于「N 项待保存」。 */
 export function changedSettingKeys(input: PatchInput): string[] {
   const keys: string[] = []
   for (const key of [...TEXT_KEYS, ...NUMBER_KEYS]) {
-    if (text(input.form, key) !== (input.baseline[key] ?? '')) keys.push(key)
+    if (text(input.form, key) !== text(input.baseline, key)) keys.push(key)
   }
   for (const key of SECRET_KEYS) {
     if (input.clear[key] || input.secrets[key]) keys.push(key)
@@ -92,12 +92,12 @@ export function changedSettingKeys(input: PatchInput): string[] {
 export function buildSettingsPatch(input: PatchInput): SettingsPatch {
   const patch: SettingsPatch = {}
   for (const key of TEXT_KEYS) {
-    if (text(input.form, key) !== (input.baseline[key] ?? '')) {
+    if (text(input.form, key) !== text(input.baseline, key)) {
       patch[key] = text(input.form, key)
     }
   }
   for (const key of NUMBER_KEYS) {
-    if (text(input.form, key) !== (input.baseline[key] ?? '')) {
+    if (text(input.form, key) !== text(input.baseline, key)) {
       patch[key] = Number(text(input.form, key))
     }
   }
@@ -114,20 +114,20 @@ export function buildSettingsPatch(input: PatchInput): SettingsPatch {
 /** 本地校验：只检查本次改动过的键，非法值先拦下，不把明显错误发给服务端。 */
 export function validateSettings(input: PatchInput): string | null {
   for (const key of NUMBER_KEYS) {
-    if (text(input.form, key) === (input.baseline[key] ?? '')) continue
+    if (text(input.form, key) === text(input.baseline, key)) continue
     const raw = text(input.form, key).trim()
     if (!raw) return `${key} 不能为空`
     const value = Number(raw)
     if (!Number.isFinite(value)) return `${key} 必须是数字`
     if (INTEGER_KEYS.has(key) && !Number.isInteger(value)) return `${key} 必须是整数`
   }
-  const speedChanged = text(input.form, 'default_speed') !== (input.baseline.default_speed ?? '')
+  const speedChanged = text(input.form, 'default_speed') !== text(input.baseline, 'default_speed')
   const speed = Number(text(input.form, 'default_speed'))
   if (speedChanged && (speed < 0.25 || speed > 3)) {
     return '默认播放速度需在 0.25–3.0 之间'
   }
   const confidenceChanged =
-    text(input.form, 'confidence_threshold') !== (input.baseline.confidence_threshold ?? '')
+    text(input.form, 'confidence_threshold') !== text(input.baseline, 'confidence_threshold')
   const confidence = Number(text(input.form, 'confidence_threshold'))
   if (confidenceChanged && (confidence < 0 || confidence > 1)) {
     return '置信度阈值需在 0–1 之间'

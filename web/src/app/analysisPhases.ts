@@ -34,7 +34,7 @@ export const PHASE_META: Record<string, PhaseMeta> = {
   partial: {
     label: '部分完成',
     tone: 'warning',
-    detail: '达到传播/费用上限，后续块已标记 stale：旧结果仍可阅读，但不能作为新分析输入。可继续分析。',
+    detail: '部分文本块未更新。超出本次范围的后续块可能标记为 stale，旧结果仍可阅读，可继续分析。',
   },
   failed: {
     label: '失败',

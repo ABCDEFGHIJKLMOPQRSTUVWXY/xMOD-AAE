@@ -201,8 +201,19 @@ async def prev_chunk(request: Request):
 async def seek(request: Request, body: PlaybackSeekBody):
     session = _session()
     _claim(session, _client_id(request))
+    snapshot = session.snapshot()
+    if not snapshot.loaded or not snapshot.total_chunks:
+        # 会话没装载章节（服务端刚重启/分析后未重载/前端快照过期）：这不是参数
+        # 越界，回 409 让前端重新 load，而不是把 400 越界丢给用户。
+        raise HTTPException(status_code=409, detail="未加载章节，请先加载章节再定位")
     if not session.seek_to_chunk(body.index):
-        raise HTTPException(status_code=400, detail="chunk 越界")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"chunk 越界：index={body.index}，"
+                f"本章共 {snapshot.total_chunks} 句（0-{snapshot.total_chunks - 1}）"
+            ),
+        )
     return session.snapshot().to_dict()
 
 
@@ -371,15 +382,17 @@ async def state():
     "/audio/books/{book_id}/chapters/{chapter_index}/chunks/{index}",
     dependencies=[Depends(require_token)],
 )
-async def audio_file(book_id: str, chapter_index: int, index: int):
+async def audio_file(
+    book_id: str, chapter_index: int, index: int, playRequestId: str | None = None
+):
     session = _session()
-    if (
-        session.book_id != book_id
-        or session.chapter_index != chapter_index
-    ):
-        raise HTTPException(status_code=404, detail="会话章节不匹配")
-    path = session.audio_path(index)
+    try:
+        path = session.audio_path(
+            index, book_id=book_id, chapter_index=chapter_index, play_request_id=playRequestId
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     if path is None or not os.path.exists(path):
         return JSONResponse({"pending": True}, status_code=404)
     media_type = _media_types.get(os.path.splitext(path)[1].lower(), "audio/mpeg")
-    return FileResponse(path, media_type=media_type)
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})

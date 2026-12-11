@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import threading
 import time
@@ -21,7 +23,7 @@ import time
 import pytest
 
 from server.playback import PlaybackSession, SessionChunk
-from tts_engine.audio_result import AudioResult, is_playable
+from tts_engine.audio_result import CACHE_KEY_VERSION, AudioResult, is_playable
 from tts_engine.cache_manager import CacheManager
 from tts_engine.preloader import synthesize_range
 
@@ -85,6 +87,25 @@ def test_legacy_cache_key_still_hits(tmp_path):
     )
     assert result.cached is True
     assert result.path == legacy_path
+
+
+def test_mimo_voice_design_regenerates_audio_from_before_verbatim_mode(tmp_path):
+    cache = CacheManager(str(tmp_path))
+    params = {"voice_description": "低沉女声"}
+    params_json = json.dumps(params, ensure_ascii=False, sort_keys=True)
+    previous_key = hashlib.md5(
+        f"v{CACHE_KEY_VERSION}|mimo|Chloe|{params_json}|hello".encode("utf-8")
+    ).hexdigest()
+    legacy_key = cache.get_legacy_cache_key("hello", "Chloe", 1.0, "mimo", params)
+    for key in (previous_key, legacy_key):
+        (tmp_path / f"{key}.mp3").write_bytes(MP3_BYTES)
+
+    result = cache.get_or_synthesize_result(
+        "hello", "Chloe", 1.0, _synth_mp3, "mimo", params
+    )
+    assert result.ok and not result.cached
+    assert result.cache_key not in (previous_key, legacy_key)
+    assert cache.exists("hello", "Chloe", 1.0, "mimo", params)
 
 
 # ── 去重 / 原子发布 / 失败 ──────────────────────────────────────────
@@ -350,11 +371,15 @@ def test_playing_file_is_marked_in_use(tmp_path):
 def test_cancel_returns_without_deadlock(tmp_path):
     started = threading.Event()
     release = threading.Event()
+    restarted = threading.Event()
 
     class BlockingCache:
-        def get_or_synthesize_result(self, *args, **kwargs):
-            started.set()
-            release.wait(5)
+        def get_or_synthesize_result(self, text, *args, **kwargs):
+            if text == "t0":
+                started.set()
+                release.wait(5)
+            else:
+                restarted.set()
             return AudioResult(None, error="cancelled")
 
         def enforce_size_limit(self):
@@ -371,12 +396,17 @@ def test_cancel_returns_without_deadlock(tmp_path):
     session.load_chapter("book", 0, "第一章", [
         SessionChunk(index=0, para_index=0, start=0, end=2, text="t0",
                      driver_id="edge-tts", voice_id="v1"),
+        SessionChunk(index=1, para_index=0, start=2, end=4, text="t1",
+                     driver_id="edge-tts", voice_id="v1"),
     ])
     session.play()
     assert started.wait(2), "预载线程应开始合成"
 
     begin = time.monotonic()
-    session.stop()
-    elapsed = time.monotonic() - begin
-    assert elapsed < 4.0, f"取消被阻塞 {elapsed:.2f}s"
-    release.set()
+    try:
+        assert session.seek_to_chunk(1)
+        elapsed = time.monotonic() - begin
+        assert elapsed < 4.0, f"取消被阻塞 {elapsed:.2f}s"
+        assert restarted.wait(2), "旧合成仍在等待时，跳转后的目标应立即启动预载"
+    finally:
+        release.set()

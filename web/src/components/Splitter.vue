@@ -8,6 +8,7 @@ const props = defineProps<{
   rightWidth?: number
   minLeft?: number
   minRight?: number
+  narrowPane?: 'left' | 'center' | 'right'
 }>()
 
 const KEY_LEFT = `xmod.split.${props.storageKey}.left`
@@ -47,6 +48,7 @@ function onPointerDown(divider: 'left' | 'right', e: PointerEvent) {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
   document.body.style.cursor = 'col-resize'
   e.preventDefault()
 }
@@ -55,9 +57,9 @@ function onPointerMove(e: PointerEvent) {
   if (!drag) return
   const dx = e.clientX - drag.startX
   if (drag.divider === 'left') {
-    leftWidth.value = Math.max(minLeft, Math.min(drag.containerWidth - 300, drag.startLeft + dx))
+    leftWidth.value = Math.max(minLeft, Math.min(drag.containerWidth * 0.24, drag.startLeft + dx))
   } else {
-    rightWidth.value = Math.max(minRight, Math.min(drag.containerWidth - 200, drag.startRight - dx))
+    rightWidth.value = Math.max(minRight, Math.min(drag.containerWidth * 0.32, drag.startRight - dx))
   }
 }
 
@@ -68,18 +70,20 @@ function onPointerUp() {
   drag = null
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
   document.body.style.cursor = ''
 }
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
   document.body.style.cursor = ''
 })
 </script>
 
 <template>
-  <div class="splitter">
+  <div class="splitter" :data-narrow-pane="narrowPane ?? 'center'">
     <section class="pane left" :style="{ width: `${leftWidth}px` }">
       <slot name="left" />
     </section>
@@ -97,7 +101,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .splitter {
   display: flex;
-  height: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 .pane {
@@ -105,11 +110,11 @@ onBeforeUnmount(() => {
 }
 .pane.left {
   flex: 0 0 auto;
-  border-right: 1px solid rgba(128, 128, 128, 0.25);
+  max-width: 24%;
 }
 .pane.right {
   flex: 0 0 auto;
-  border-left: 1px solid rgba(128, 128, 128, 0.25);
+  max-width: 32%;
 }
 .pane.center {
   flex: 1 1 auto;
@@ -118,9 +123,20 @@ onBeforeUnmount(() => {
 .divider {
   flex: 0 0 5px;
   cursor: col-resize;
-  background: transparent;
+  border-inline: 1px solid var(--border);
+  touch-action: none;
 }
 .divider:hover {
-  background: rgba(24, 160, 88, 0.35);
+  background: var(--accent-soft);
+}
+@media (max-width: 820px) {
+  .divider, .pane { display: none; }
+  .splitter[data-narrow-pane='left'] .left,
+  .splitter[data-narrow-pane='center'] .center,
+  .splitter[data-narrow-pane='right'] .right {
+    display: block;
+    width: 100% !important;
+    max-width: none;
+  }
 }
 </style>

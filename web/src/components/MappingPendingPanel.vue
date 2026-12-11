@@ -105,7 +105,7 @@ function locationText(item: MappingPendingItem): string {
   cursor: pointer;
 }
 .empty {
-  color: #999;
+  color: var(--muted);
   font-size: 12px;
   padding: 4px 12px;
 }
@@ -122,7 +122,7 @@ function locationText(item: MappingPendingItem): string {
 .meta {
   display: flex;
   gap: 6px;
-  color: #888;
+  color: var(--muted);
 }
 .reason {
   color: #a86a10;
@@ -132,7 +132,7 @@ function locationText(item: MappingPendingItem): string {
   color: #333;
 }
 .candidates {
-  color: #7a8a99;
+  color: var(--muted);
   word-break: break-all;
 }
 .actions {

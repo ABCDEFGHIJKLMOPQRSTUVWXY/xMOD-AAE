@@ -512,6 +512,7 @@ def test_analysis_start_applies_voices(env):
     r = client.post("/api/analysis/start", json={"bookId": BOOK_ID})
     assert r.status_code == 200
     assert r.json()["state"] == "running"
+    assert r.json()["phase"] == "queued"
 
     st = _poll_status(client, {"done", "failed", "cancelled"})
     assert st["state"] == "done"
@@ -582,6 +583,7 @@ def test_analysis_reanalyze_guards_and_job(env, monkeypatch):
     )
     assert r.status_code == 200
     assert r.json()["kind"] == "reanalyze"
+    assert r.json()["phase"] == "queued"
     assert r.json()["segmentIds"] == [segment_id]
 
     # 测试环境未配置 LLM 端点：任务应终止并如实报告失败，而不是永远 running

@@ -6,7 +6,7 @@
 //   run 仅「重新分析此处」（Qt _speaker_at 语义：非对白无「指定角色」）。
 // - 播放中当前段自动滚动（rAF + scrollIntoView nearest）。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { ChapterView, Paragraph } from '../api/types'
+import type { ChapterView, Paragraph, ViewChunk } from '../api/types'
 import { usePlayerStore } from '../stores/player'
 import { buildRuns, dialogueSpanIndexOf } from '../reader/model'
 import type { TextRun } from '../reader/model'
@@ -31,6 +31,7 @@ const emit = defineEmits<{
 
 const player = usePlayerStore()
 const container = ref<HTMLElement | null>(null)
+const menuElement = ref<HTMLElement | null>(null)
 
 interface MenuItem {
   label?: string
@@ -42,14 +43,17 @@ const menu = ref<{ x: number; y: number; items: MenuItem[] } | null>(null)
 
 const activeRange = computed<{ paraIndex: number; start: number; end: number } | null>(
   () => {
+    const snapshot = player.snapshot
+    if (snapshot.bookId !== props.view.bookId || snapshot.chapterIndex !== props.view.chapterIndex) return null
     if (
       player.currentParaIndex === null ||
       player.currentStart === null ||
       player.currentEnd === null
     ) {
-      return null
+      return snapshot.playing
+        ? props.view.chunks.find((chunk) => chunk.index === snapshot.chunkIndex) ?? null
+        : null
     }
-    if (player.snapshot.chapterIndex !== props.view.chapterIndex) return null
     return {
       paraIndex: player.currentParaIndex,
       start: player.currentStart,
@@ -58,14 +62,19 @@ const activeRange = computed<{ paraIndex: number; start: number; end: number } |
   },
 )
 
-const bodyParagraphs = computed(() =>
-  props.view.paragraphs.filter((p) => {
-    if (p.paraIndex !== 0) return true
-    // 旧修订把章节标题放在第 0 段（golden 口径），跳过它避免标题重复；
-    // 规范修订/序言的第 0 段可能是真实正文（短段/序言），不能按序号丢内容。
-    return !(props.view.revisionKind === 'legacy' && p.text.trim() === props.view.title.trim())
-  }),
-)
+const headingParagraph = computed(() => props.view.paragraphs.find(
+  (paragraph) => paragraph.paraIndex === 0 && paragraph.text.trim() === props.view.title.trim(),
+))
+
+const chunksByParagraph = computed(() => {
+  const groups = new Map<number, ViewChunk[]>()
+  for (const chunk of props.view.chunks) {
+    const group = groups.get(chunk.paraIndex)
+    if (group) group.push(chunk)
+    else groups.set(chunk.paraIndex, [chunk])
+  }
+  return groups
+})
 
 function overlaps(
   run: TextRun,
@@ -85,13 +94,15 @@ function runsOf(para: Paragraph): TextRun[] {
     activeRange.value && activeRange.value.paraIndex === para.paraIndex
       ? { start: activeRange.value.start, end: activeRange.value.end }
       : null
-  return buildRuns(para, active)
+  const bounds = (chunksByParagraph.value.get(para.paraIndex) ?? []).flatMap((chunk) => [chunk.start, chunk.end])
+  for (const range of [props.located, props.resume]) {
+    if (range?.paraIndex === para.paraIndex) bounds.push(range.start, range.end)
+  }
+  return buildRuns(para, active, bounds)
 }
 
 function chunkIndexOf(paraIndex: number, offset: number): number | null {
-  const chunk = props.view.chunks.find(
-    (c) => c.paraIndex === paraIndex && c.start <= offset && offset < c.end,
-  )
+  const chunk = chunksByParagraph.value.get(paraIndex)?.find((c) => c.start <= offset && offset < c.end)
   return chunk ? chunk.index : null
 }
 
@@ -103,13 +114,14 @@ function segmentIdOf(para: Paragraph, offset: number): string | null {
 
 // ── 点击定位播放（Qt chunk_clicked）────────────────────────────
 function onRunClick(para: Paragraph, run: TextRun) {
+  if (window.getSelection()?.toString()) return
   const offset = Math.floor((run.start + run.end) / 2)
   const index = chunkIndexOf(para.paraIndex, offset)
   if (index !== null) emit('seek-chunk', index)
 }
 
 // ── 右键菜单 ───────────────────────────────────────────────────
-function onRunContext(e: MouseEvent, para: Paragraph, run: TextRun) {
+async function onRunContext(e: MouseEvent, para: Paragraph, run: TextRun) {
   e.preventDefault()
   const offset = Math.floor((run.start + run.end) / 2)
   const items: MenuItem[] = []
@@ -129,6 +141,12 @@ function onRunContext(e: MouseEvent, para: Paragraph, run: TextRun) {
     action: () => emit('reanalyze', para.paraIndex),
   })
   menu.value = { x: e.clientX, y: e.clientY, items }
+  const opened = menu.value
+  await nextTick()
+  if (menu.value !== opened || !menuElement.value) return
+  const { width, height } = menuElement.value.getBoundingClientRect()
+  opened.x = Math.max(8, Math.min(opened.x, window.innerWidth - width - 8))
+  opened.y = Math.max(8, Math.min(opened.y, window.innerHeight - height - 8))
 }
 
 function closeMenu() {
@@ -141,30 +159,29 @@ function onGlobalClick() {
 
 // ── 自动滚动到播放段（rAF + scrollIntoView nearest）──────────────
 let rafId = 0
-// 按片段 ID 定位后滚动到目标段落（不改播放状态）。
+// 长段落可能跨越多屏，滚动到实际片段。
 watch(
-  () => props.located?.paraIndex,
-  async (paraIndex) => {
-    if (paraIndex === undefined || paraIndex === null) return
+  () => props.located,
+  async (range) => {
+    if (!range) return
     await nextTick()
-    // jsdom 没有 scrollIntoView；浏览器里才有。
     container.value
-      ?.querySelector<HTMLElement>(`[data-para="${paraIndex}"]`)
+      ?.querySelector<HTMLElement>(`[data-para="${range.paraIndex}"] .located`)
       ?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   },
 )
 
 watch(
-  () => activeRange.value?.paraIndex,
+  [activeRange, () => player.playing],
   async () => {
     if (activeRange.value == null || !player.playing) return
     await nextTick()
     cancelAnimationFrame(rafId)
     rafId = requestAnimationFrame(() => {
       const el = container.value?.querySelector<HTMLElement>(
-        `[data-para="${activeRange.value?.paraIndex}"]`,
+        `[data-para="${activeRange.value?.paraIndex}"] .active`,
       )
-      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     })
   },
 )
@@ -178,34 +195,37 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="container" class="reader">
-    <div class="chapter-title">{{ view.title }}</div>
-    <p
-      v-for="para in bodyParagraphs"
-      :key="para.paraIndex"
-      :data-para="para.paraIndex"
-      class="paragraph"
-    >
-      <span
-        v-for="(run, i) in runsOf(para)"
-        :key="i"
-        :class="{
-          dialogue: run.kind === 'dialogue',
-          narration: run.kind === 'narration',
-          manual: run.kind === 'dialogue' && run.speakerSource === 'manual',
-          unknown: run.kind === 'dialogue' && !run.speaker,
-          active: run.active,
-          located: overlaps(run, located, para.paraIndex),
-          resume: overlaps(run, resume, para.paraIndex),
-        }"
-        :title="tooltipOf(run)"
-        @click="onRunClick(para, run)"
-        @contextmenu="onRunContext($event, para, run)"
-      >{{ run.text }}</span
+    <article class="chapter-content">
+      <h1 v-if="!headingParagraph" class="chapter-title">{{ view.title }}</h1>
+      <component
+        v-for="para in view.paragraphs"
+        :is="para === headingParagraph ? 'h1' : 'p'"
+        :key="para.paraIndex"
+        :data-para="para.paraIndex"
+        :class="para === headingParagraph ? 'chapter-title' : 'paragraph'"
       >
-    </p>
+        <span
+          v-for="(run, i) in runsOf(para)"
+          :key="i"
+          :class="{
+            dialogue: run.kind === 'dialogue',
+            narration: run.kind === 'narration',
+            manual: run.kind === 'dialogue' && run.speakerSource === 'manual',
+            unknown: run.kind === 'dialogue' && !run.speaker,
+            active: run.active,
+            located: overlaps(run, located, para.paraIndex),
+            resume: overlaps(run, resume, para.paraIndex),
+          }"
+          :title="tooltipOf(run)"
+          @click="onRunClick(para, run)"
+          @contextmenu="onRunContext($event, para, run)"
+        >{{ run.text }}</span>
+      </component>
+    </article>
 
     <div
       v-if="menu"
+      ref="menuElement"
       class="ctx-menu"
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       @click.stop
@@ -232,50 +252,58 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .reader {
-  padding: 12px 20px 40px;
   height: 100%;
   overflow-y: auto;
-  line-height: 1.9;
+  background: var(--surface);
+  color: var(--text);
+  scrollbar-gutter: stable;
+}
+.chapter-content {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: clamp(22px, 4vw, 56px) clamp(16px, 4vw, 44px) 48px;
+  overflow-wrap: anywhere;
 }
 .chapter-title {
   font-weight: 700;
-  font-size: 18px;
-  margin: 8px 0 14px;
+  font-size: clamp(21px, 3vw, 29px);
+  line-height: 1.4;
+  margin: 0 0 22px;
 }
 .paragraph {
-  margin: 0 0 14px;
-  font-size: 15px;
+  margin: 0 0 1em;
+  font-size: clamp(17px, 1.7vw, 19px);
+  line-height: 1.95;
 }
 .dialogue {
-  background: rgba(173, 216, 230, 0.38);
-}
-.narration {
-  background: rgba(245, 245, 245, 0.3);
+  color: #194583;
 }
 .manual {
-  border-bottom: 2px solid rgba(24, 160, 88, 0.75);
+  text-decoration: underline solid var(--success);
+  text-underline-offset: 3px;
 }
 .unknown {
-  border-bottom: 1px dotted rgba(208, 48, 80, 0.7);
-}
-.active {
-  background: rgba(255, 255, 0, 0.45);
-  font-weight: 700;
+  text-decoration: underline dotted var(--danger);
+  text-underline-offset: 3px;
 }
 .located {
-  background: rgba(32, 128, 240, 0.3);
-  outline: 1px solid rgba(32, 128, 240, 0.55);
+  background: #dae9ff;
+  outline: 1px solid #6f9ad7;
+}
+.active {
+  background: #ffe595;
+  color: #362704;
 }
 .resume {
-  border-bottom: 2px dotted rgba(208, 140, 48, 0.85);
+  box-shadow: inset 0 -2px #b37319;
 }
 .ctx-menu {
   position: fixed;
   z-index: 999;
   min-width: 160px;
-  background: #fff;
-  color: #222;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 4px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
   padding: 4px 0;
@@ -289,7 +317,7 @@ onBeforeUnmount(() => {
   background: rgba(24, 160, 88, 0.12);
 }
 .ctx-item.disabled {
-  color: #999;
+  color: var(--muted);
   cursor: default;
 }
 .ctx-sep {

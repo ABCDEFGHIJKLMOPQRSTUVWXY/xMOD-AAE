@@ -23,7 +23,8 @@ function onPlayPause(): void {
 </script>
 
 <template>
-  <div class="control-bar">
+  <div class="control-bar" aria-label="播放控制">
+    <div class="transport">
     <button title="上一句" :disabled="transportDisabled" @click="player.prev()">⏮</button>
     <button
       class="main"
@@ -31,13 +32,16 @@ function onPlayPause(): void {
       :disabled="!canPlay || observing"
       @click="onPlayPause"
     >
-      {{ playing || player.paused ? '⏸' : '▶' }}
+      {{ playing ? '⏸' : '▶' }}
     </button>
     <button title="停止" :disabled="transportDisabled" @click="player.stop()">⏹</button>
     <button title="下一句" :disabled="transportDisabled" @click="player.next()">⏭</button>
+    </div>
 
-    <span class="label">速度:</span>
+    <div class="audio-options">
+    <label class="label" for="playback-speed">速度</label>
     <input
+      id="playback-speed"
       v-model.number="player.snapshot.speed"
       class="slider"
       type="range"
@@ -50,8 +54,9 @@ function onPlayPause(): void {
     />
     <span class="speed-label">{{ speedLabel }}</span>
 
-    <span class="label">音量:</span>
+    <label class="label" for="playback-volume">音量</label>
     <input
+      id="playback-volume"
       v-model.number="player.snapshot.volume"
       class="slider"
       type="range"
@@ -61,7 +66,9 @@ function onPlayPause(): void {
       title="音量"
       @change="player.setVolume(Number(($event.target as HTMLInputElement).value))"
     />
+    </div>
 
+    <div class="playback-status">
     <span v-if="observing" class="status observe">另一标签页正在控制播放</span>
     <button v-if="observing" class="action takeover" type="button" @click="player.takeover()">
       接管播放
@@ -95,26 +102,40 @@ function onPlayPause(): void {
           : '就绪'
       }}
     </span>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .control-bar {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border-top: 1px solid rgba(128, 128, 128, 0.3);
+  justify-content: space-between;
+  gap: 8px 18px;
+  padding: 8px clamp(10px, 2.5vw, 28px);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
   user-select: none;
 }
+.transport, .audio-options, .playback-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.audio-options, .playback-status { flex-wrap: wrap; }
 button {
-  width: 36px;
-  height: 30px;
+  min-width: 34px;
+  min-height: 32px;
   font-size: 14px;
   cursor: pointer;
 }
 button.main {
   font-size: 16px;
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 button.action {
   width: auto;
@@ -125,32 +146,28 @@ button.takeover {
   font-weight: 600;
 }
 .label {
-  margin-left: 16px;
   font-size: 13px;
-  color: rgba(0, 0, 0, 0.75);
+  color: var(--muted);
 }
 .slider {
-  width: 110px;
+  width: clamp(54px, 10vw, 110px);
+  margin: 0;
+  accent-color: var(--accent);
 }
 .speed-label {
   width: 40px;
   font-size: 13px;
 }
 .status {
-  margin-left: 24px;
   font-size: 13px;
-  color: #888;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .status.error {
-  color: #d03050;
+  color: var(--danger);
 }
-.status.buffering {
-  color: #d08c30;
-}
+.status.buffering, .status.blocked { color: var(--warning); }
 .status.observe {
-  color: #2080f0;
-}
-.status.blocked {
-  color: #d08c30;
+  color: var(--accent);
 }
 </style>

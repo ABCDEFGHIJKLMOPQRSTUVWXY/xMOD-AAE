@@ -108,6 +108,15 @@ const PLAYBACK_APPLIERS: {
   state_changed: (t, d) => {
     t.snapshot.playing = d.playing
     t.snapshot.paused = d.paused
+    if (d.bookId !== undefined) {
+      t.snapshot.bookId = d.bookId
+      t.snapshot.loaded = !!d.bookId
+    }
+    if (d.chapterIndex != null) t.snapshot.chapterIndex = d.chapterIndex
+    if (d.chapterTitle != null) t.snapshot.chapterTitle = d.chapterTitle
+    if (d.chunkIndex != null) t.snapshot.chunkIndex = d.chunkIndex
+    if (d.totalChunks != null) t.snapshot.totalChunks = d.totalChunks
+    if (!d.playing) t.snapshot.pendingPlayRequestId = null
     // 接管广播（P4 复核）：活动客户端换人后，旧标签页必须立刻让出声音，
     // 否则两个标签页会同时出声。
     if (typeof d.activeClientId === 'string') {
@@ -152,6 +161,8 @@ const PLAYBACK_APPLIERS: {
   play: (t, d) => {
     t.snapshot.playing = true
     t.snapshot.paused = false
+    t.snapshot.chunkIndex = d.index
+    t.snapshot.pendingPlayRequestId = d.playRequestId
     t.blocked = false
     if (isObserver(t.snapshot)) {
       // 观察端不认领指令、不起播：声音由活动标签页负责。
@@ -194,6 +205,7 @@ const PLAYBACK_APPLIERS: {
   stop: (t) => {
     t.snapshot.playing = false
     t.snapshot.paused = false
+    t.snapshot.pendingPlayRequestId = null
     t.bufferingIndex = null
     t.pending = null
     t.lastPlay = null
@@ -203,6 +215,7 @@ const PLAYBACK_APPLIERS: {
   playback_finished: (t) => {
     t.snapshot.playing = false
     t.snapshot.paused = false
+    t.snapshot.pendingPlayRequestId = null
     t.bufferingIndex = null
     t.pending = null
     t.lastPlay = null
@@ -214,6 +227,7 @@ const PLAYBACK_APPLIERS: {
   },
   playback_error: (t, d) => {
     t.snapshot.playing = false
+    t.snapshot.pendingPlayRequestId = null
     t.error = d.message || '播放出错'
     t.blocked = false
     t.pending = null
@@ -305,10 +319,11 @@ export const usePlayerStore = defineStore('player', {
 
     urlForSnapshot(): string | null {
       const snapshot = this.snapshot
-      if (!snapshot.bookId) return null
+      if (!snapshot.bookId || !snapshot.pendingPlayRequestId) return null
       return (
         `/api/audio/books/${snapshot.bookId}/chapters/` +
-        `${snapshot.chapterIndex}/chunks/${snapshot.chunkIndex}`
+        `${snapshot.chapterIndex}/chunks/${snapshot.chunkIndex}` +
+        `?playRequestId=${encodeURIComponent(snapshot.pendingPlayRequestId)}`
       )
     },
 
@@ -376,12 +391,13 @@ export const usePlayerStore = defineStore('player', {
       // 带信封的事件推进本地版本水位：后续同/低版本事件会被路由层丢弃。
       const envelope = asVersioned(data)
       if (envelope) {
+        if (envelope.generation > this.snapshot.generation) this.snapshot.pendingPlayRequestId = null
         this.snapshot.generation = Math.max(
           this.snapshot.generation,
           envelope.generation,
         )
         this.snapshot.version = Math.max(this.snapshot.version, envelope.version)
-        if (!this.snapshot.sessionId) this.snapshot.sessionId = envelope.sessionId
+        this.snapshot.sessionId = envelope.sessionId
       }
       const applier = PLAYBACK_APPLIERS[event] as (
         target: PlayerTarget,

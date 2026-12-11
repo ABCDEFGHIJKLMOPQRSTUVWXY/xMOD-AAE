@@ -45,9 +45,19 @@ def _probe_ready(url: str, token: str, timeout: float = 30.0) -> bool:
     return False
 
 
+def _health_url(url: str) -> str:
+    """访问地址 → 健康检查地址（去掉查询串与末尾斜杠）。
+
+    ``url`` 形如 ``http://127.0.0.1:5173/?token=...``；直接拼 ``/api/health`` 会得到
+    ``http://127.0.0.1:5173//api/health``（双斜杠，服务端 404），就绪探测永远
+    失败、浏览器也就永远不会自动打开。
+    """
+    return f"{url.split('?')[0].rstrip('/')}/api/health"
+
+
 def _open_browser_soon(url: str, token: str) -> None:
     def _waiter() -> None:
-        if _probe_ready(f"{url.split('?')[0]}/api/health", token):
+        if _probe_ready(_health_url(url), token):
             webbrowser.open(url)
 
     threading.Thread(target=_waiter, daemon=True).start()

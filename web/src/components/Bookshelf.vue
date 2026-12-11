@@ -177,12 +177,13 @@ function fileName(path: string): string {
 .bookshelf {
   max-width: 960px;
   margin: 0 auto;
-  padding: 20px 24px 60px;
+  padding: 22px clamp(12px, 3vw, 26px) 48px;
 }
 .page-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
 }
 h1 {
@@ -192,7 +193,7 @@ h1 {
 .subtitle {
   margin: 0;
   font-size: 12px;
-  color: #888;
+  color: var(--muted);
 }
 .primary {
   font-weight: 600;
@@ -202,21 +203,22 @@ h1 {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 14px;
   margin-top: 18px;
 }
 .card {
-  border: 1px solid rgba(128, 128, 128, 0.3);
-  border-radius: 8px;
-  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 15px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .card:hover {
-  border-color: #18a058;
+  border-color: var(--accent);
 }
 .card-head {
   display: flex;
@@ -237,7 +239,7 @@ h1 {
 }
 .meta {
   font-size: 12px;
-  color: #888;
+  color: var(--muted);
   word-break: break-all;
 }
 .chips {
@@ -253,30 +255,30 @@ h1 {
   color: #666;
 }
 .chip.revision {
-  background: rgba(32, 128, 240, 0.12);
-  color: #2080f0;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .chip.analysis.info {
-  color: #2080f0;
-  background: rgba(32, 128, 240, 0.12);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .chip.analysis.success {
-  color: #18a058;
+  color: var(--success);
   background: rgba(24, 160, 88, 0.14);
 }
 .chip.analysis.warning {
-  color: #a86a10;
+  color: var(--warning);
   background: rgba(208, 140, 48, 0.18);
 }
 .chip.analysis.error {
-  color: #d03050;
+  color: var(--danger);
   background: rgba(208, 48, 80, 0.14);
 }
 .chip.analysis.none {
-  color: #888;
+  color: var(--muted);
 }
 .chip.missing {
-  color: #d03050;
+  color: var(--danger);
   background: rgba(208, 48, 80, 0.12);
 }
 </style>

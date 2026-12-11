@@ -124,14 +124,24 @@ export function mergeAnalysisStatus(
   const currentPhase = String(current.phase ?? '')
   if (eventJob && currentJob && eventJob !== currentJob) {
     if (TERMINAL_PHASES.has(eventPhase)) return null
-    // 活动事件换了 jobId：单执行槽下说明旧任务已结束，采用新任务。
+    return { ...event }
   }
   if (eventJob && eventJob === currentJob) {
     if (TERMINAL_PHASES.has(currentPhase) && ACTIVE_PHASES.has(eventPhase)) {
       return null
     }
+    if (
+      (eventPhase === 'queued' && currentPhase === 'running') ||
+      (currentPhase === 'cancelling' && ['queued', 'running'].includes(eventPhase))
+    ) return null
   }
-  return { ...current, ...event }
+  const merged = { ...current, ...event }
+  if (eventJob && eventJob === currentJob && (event.current ?? 0) < (current.current ?? 0)) {
+    merged.current = current.current
+    merged.total = current.total
+    if (ACTIVE_PHASES.has(eventPhase)) merged.message = current.message
+  }
+  return merged
 }
 
 function playbackGate(

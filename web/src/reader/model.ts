@@ -105,11 +105,13 @@ function ownerSegment(
 export function buildRuns(
   paragraph: Paragraph,
   active: CharRange | null = null,
+  extraBounds: readonly number[] = [],
 ): TextRun[] {
   const text = paragraph.text
-  // 段落长度按码点算：text.length 会把 BMP 外字符算成两个。
-  const cpLen = codePointLength(text)
+  const offsets = codePointOffsets(text)
+  const cpLen = offsets.length - 1
   const bounds = new Set<number>([0, cpLen])
+  for (const boundary of extraBounds) bounds.add(clamp(boundary, 0, cpLen))
   for (const s of paragraph.segments) {
     bounds.add(clamp(s.start, 0, cpLen))
     bounds.add(clamp(s.end, 0, cpLen))
@@ -119,7 +121,6 @@ export function buildRuns(
     bounds.add(clamp(active.end, 0, cpLen))
   }
   const points = [...bounds].sort((a, b) => a - b)
-  const offsets = codePointOffsets(text)
 
   const runs: TextRun[] = []
   for (let i = 0; i + 1 < points.length; i++) {

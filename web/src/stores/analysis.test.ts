@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AnalysisStartResponse, AnalysisStatus } from '../api/types'
 import { createPinia, setActivePinia } from 'pinia'
 
 const uiStub = vi.hoisted(() => ({
@@ -24,6 +25,30 @@ beforeEach(() => {
 })
 
 describe('analysis store status merging', () => {
+  const accepted: AnalysisStartResponse = {
+    state: 'running', phase: 'queued', jobId: 'job-b', bookId: 'b1', kind: 'reanalyze',
+  }
+
+  it('keeps live progress when the start response or an older refresh arrives late', async () => {
+    const store = useAnalysisStore()
+    let finishRefresh!: (status: AnalysisStatus) => void
+    apiStub.get.mockReturnValueOnce(new Promise<AnalysisStatus>((resolve) => { finishRefresh = resolve }))
+    const refreshing = store.refresh()
+    store.applyStatus({ ...accepted, phase: 'running', current: 0, total: 5 })
+    store.applyProgress({ jobId: 'job-b', bookId: 'b1', current: 2, total: 5, message: '已完成两块' })
+    store.adopt(accepted)
+    finishRefresh({ state: 'idle' })
+    await refreshing
+    expect(store.status).toMatchObject({ phase: 'running', current: 2, total: 5, message: '已完成两块' })
+  })
+
+  it('clears the previous task counts and error on a new start', () => {
+    const store = useAnalysisStore()
+    store.status = { state: 'failed', phase: 'failed', jobId: 'job-a', current: 50, total: 80, error: '前一次失败' }
+    store.adopt(accepted)
+    expect(store.status).toEqual(accepted)
+  })
+
   it('accepts progress for the current job only', () => {
     const store = useAnalysisStore()
     store.status = { state: 'running', phase: 'running', jobId: 'job-a', current: 0, total: 10 }

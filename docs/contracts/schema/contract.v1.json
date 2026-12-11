@@ -1989,7 +1989,7 @@
       "type": "object"
     },
     "PlaybackStateEvent": {
-      "description": "播放状态变化；带当前活动客户端，接管时旧标签页据此让出声音。",
+      "description": "播放状态、当前章节和活动客户端。",
       "properties": {
         "activeClientId": {
           "anyOf": [
@@ -2002,6 +2002,54 @@
           ],
           "default": null,
           "title": "Activeclientid"
+        },
+        "bookId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bookid"
+        },
+        "chapterIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapterindex"
+        },
+        "chapterTitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chaptertitle"
+        },
+        "chunkIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunkindex"
         },
         "generation": {
           "title": "Generation",
@@ -2018,6 +2066,18 @@
         "sessionId": {
           "title": "Sessionid",
           "type": "string"
+        },
+        "totalChunks": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Totalchunks"
         },
         "version": {
           "title": "Version",

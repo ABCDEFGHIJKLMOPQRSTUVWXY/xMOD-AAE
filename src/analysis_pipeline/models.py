@@ -36,6 +36,8 @@ class AnalysisChunk:
     global_start: int
     global_end: int
     scene_ids: list[int] = field(default_factory=list)
+    # 正文每个段落片段的 (全局起点, 全局终点, 块内起点)。段间空白已归一化。
+    source_spans: list[tuple[int, int, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -81,6 +83,14 @@ class ActiveCharacter:
     name: str
     role_type: str = "未知"
     status: str = "active"
+
+    @property
+    def prompt_id(self) -> str:
+        return f"char_{self.character_id}"
+
+    @property
+    def prompt_label(self) -> str:
+        return f"{self.prompt_id}={self.name}({self.role_type})"
 
 
 @dataclass
@@ -147,6 +157,7 @@ class AnalysisResult:
     relationship_updates: list[dict] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     facts: list[str] = field(default_factory=list)
+    publication_error: str = field(default="", init=False, repr=False)
 
 
 @dataclass
