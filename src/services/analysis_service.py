@@ -12,6 +12,7 @@ import re
 import sys
 
 from analysis_pipeline import budget as budget_api
+from analysis_pipeline import convergence as convergence_policy
 from analysis_pipeline import reuse as reuse_policy
 from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, make_llm_caller
 from analysis_pipeline.context_builder import ContextBuilder
@@ -415,6 +416,50 @@ class AnalysisService:
             )
         return active
 
+    # ── P6-01：收敛判定 ──────────────────────────────────────────
+    def _assemble_context(
+        self, book_id, chunks, index, memory_manager, revision_id, plan_id
+    ):
+        """组装第 index 块的 (MemorySnapshot, ContextWindow)。纯读，与主循环同一套取数。"""
+        chunk = chunks[index]
+        state = self._load_narrative_state_before(book_id, chunk)
+        active_scene = self._load_active_scene_by_state(book_id, state)
+        active_chars = self._load_active_characters(book_id, state)
+        memory = memory_manager.retrieve(
+            chunk,
+            state,
+            active_chars,
+            RetrievalScope(
+                book_id=book_id,
+                revision_id=revision_id or "",
+                chunk_plan_id=plan_id or "",
+                chapter_index=chunk.chapter_index,
+                chunk_sequence=chunk.sequence,
+            ),
+        )
+        context = self.context_builder.build(
+            chunks,
+            index,
+            narrative_state=state,
+            active_scene=active_scene,
+            active_characters=memory.active_characters,
+            retrieved_memory=memory.retrieved_memory,
+            recent_dialogue=state.recent_dialogue,
+        )
+        return memory, context
+
+    def _chunk_signature(
+        self, book_id, chunks, index, memory_manager, revision_id, plan_id
+    ) -> str | None:
+        """第 index 块的输入指纹；判定链路本身出错时返回 None（退回保守传播）。"""
+        try:
+            _memory, context = self._assemble_context(
+                book_id, chunks, index, memory_manager, revision_id, plan_id
+            )
+            return self.pipeline.prompt_signature(chunks[index], context)
+        except Exception as exc:  # noqa: BLE001 - 收敛是优化，失败不能影响重分析
+            print(f"[reanalyze] 收敛判定跳过: {exc}", file=sys.stderr)
+            return None
     # ── M9：局部重新分析 ───────────────────────────────────────────
     def reanalyze_range(
         self,
@@ -426,9 +471,14 @@ class AnalysisService:
         version_id: int | None = None,
         max_propagate_after: int = _DEFAULT_MAX_PROPAGATE,
         job_context: dict | None = None,
+        convergence: bool | None = None,
     ) -> list[str]:
         """局部重新分析（参考文档 §25）：定位受影响 chunk → 重建 context
         （前后文 + 人物 + Scene + Narrative State）→ 重跑 → 更新 KB。
+
+        convergence（P6-01）：None 时读设置 reanalysis_convergence（默认开），
+        True/False 强制开关。开启时每块发布后比对下一块的输入指纹，未变就复用
+        后面的旧结果并提前收束；判据出异常自动退回保守传播。
 
         Args:
             chapter_index: 按章节重分析；segment_ids: 按段级分段重分析。
@@ -460,6 +510,16 @@ class AnalysisService:
         # 状态，而后续 chunk 的对白（尤其连续对白「他 / 嗯 / 怎么了」）以及
         # 跨 chunk 的最近对白都依赖前文。只重跑命中块会让后文停留在旧归属上，
         # 因此把「首个命中块之后」的全部 chunk 纳入范围，按时序顺序重跑。
+        direct_targets = set(targets)
+        last_direct_sequence = max(
+            (chunk.sequence for chunk in chunks if chunk.chunk_id in direct_targets),
+            default=-1,
+        )
+        converge = (
+            convergence
+            if convergence is not None
+            else convergence_policy.enabled(self.store)
+        )
         targets, stale_ids, truncated = plan_reanalysis(
             chunks, targets, propagation_cap=max_propagate_after
         )
@@ -495,6 +555,9 @@ class AnalysisService:
             (idx, chunk) for idx, chunk in enumerate(chunks) if chunk.chunk_id in targets
         ]
         total = len(target_chunks)
+        converged = False
+        converged_at: int | None = None
+        reused_after_convergence = 0
         if progress_cb:
             self._report_chunk_progress(progress_cb, 0, total, target_chunks[0][1])
         for completed, (idx, chunk) in enumerate(target_chunks, start=1):
@@ -502,31 +565,32 @@ class AnalysisService:
                 break
             # P1-07：不再「先清结果再计算」。清派生行与写新结果在发布事务里成对完成，
             # 于是模型失败/取消时上一次成功的结果仍然可读。
+            next_entry = target_chunks[completed] if completed < total else None
+            # 收敛判定（P6-01）：只在「已处理完所有直接命中块」之后才允许停，
+            # 且先取**发布前**的下游输入指纹作为基线。
+            probe = bool(
+                converge
+                and next_entry is not None
+                and chunk.sequence >= last_direct_sequence
+                and not failures
+            )
+            before_signature = (
+                self._chunk_signature(
+                    book_id,
+                    chunks,
+                    next_entry[0],
+                    memory_manager,
+                    revision_id,
+                    current_plan_id,
+                )
+                if probe
+                else None
+            )
 
-            state = self._load_narrative_state_before(book_id, chunk)
-            active_scene = self._load_active_scene_by_state(book_id, state)
-            active_chars = self._load_active_characters(book_id, state)
-            memory = memory_manager.retrieve(
-                chunk,
-                state,
-                active_chars,
-                RetrievalScope(
-                    book_id=book_id,
-                    revision_id=revision_id or "",
-                    chunk_plan_id=current_plan_id or "",
-                    chapter_index=chunk.chapter_index,
-                    chunk_sequence=chunk.sequence,
-                ),
+            memory, context = self._assemble_context(
+                book_id, chunks, idx, memory_manager, revision_id, current_plan_id
             )
-            context = self.context_builder.build(
-                chunks,
-                idx,
-                narrative_state=state,
-                active_scene=active_scene,
-                active_characters=memory.active_characters,
-                retrieved_memory=memory.retrieved_memory,
-                recent_dialogue=state.recent_dialogue,
-            )
+            state = context.narrative_state
             result = self.pipeline.run_chunk(
                 chunk, context, version_id=version_id, job_context=job_context
             )
@@ -535,23 +599,55 @@ class AnalysisService:
             else:
                 memory_manager.after_chunk(
                     chunk.sequence,
-                    memory.active_ids() + state.active_characters,
+                    memory.active_ids() + list(getattr(state, "active_characters", []) or []),
                 )
                 reanalyzed.append(chunk.chunk_id)
             if progress_cb:
                 next_chunk = target_chunks[completed][1] if completed < total else None
                 self._report_chunk_progress(progress_cb, completed, total, next_chunk)
+            if before_signature is None or result.publication_error:
+                continue
+            after_signature = self._chunk_signature(
+                book_id,
+                chunks,
+                next_entry[0],
+                memory_manager,
+                revision_id,
+                current_plan_id,
+            )
+            if after_signature is not None and after_signature == before_signature:
+                # 下游输入一字未变：后面的块按旧结果复用，不再花模型调用。
+                converged = True
+                converged_at = chunk.sequence
+                reused_after_convergence = total - completed
+                break
         version_manager.finish(version_id)
-        # 达到上限就不报「全书完成」：partial + stale 数量一起交给任务层。
+        if converged and progress_cb:
+            # 进度按「计划范围」收口到 100%：余下块被证明无需重跑，不是没做完。
+            progress_cb(
+                total,
+                total,
+                f"已确认后续 {reused_after_convergence} 块输入未变，复用既有结果",
+            )
+        if converged:
+            # 收敛证明下游输入没变：本轮为传播上限打上的 stale 标记随之失效。
+            if stale_ids and revision_id and current_plan_id:
+                self.repo.clear_stale_chunks(
+                    book_id, revision_id, current_plan_id, stale_ids
+                )
+            stale_marked = 0
+        # 达到上限且没收敛，就不报「全书完成」：partial + stale 交给任务层。
         self.last_run_summary = {
             "kind": "reanalyze",
             "processed": len(reanalyzed),
-            "reused": 0,
+            "reused": reused_after_convergence,
             "stale": stale_marked,
-            "partial": bool(stale_marked or truncated or failures),
+            "partial": bool(failures) or (bool(truncated) and not converged),
             "failed": len(failures),
             "error": failures[0] if failures else "",
-            "truncated": bool(truncated),
+            "truncated": bool(truncated) and not converged,
+            "converged": converged,
+            "converged_at": converged_at,
         }
         return reanalyzed
 

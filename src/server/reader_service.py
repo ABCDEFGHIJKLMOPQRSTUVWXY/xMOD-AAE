@@ -51,6 +51,43 @@ def clear_revision_text_cache() -> None:
         _text_cache.clear()
 
 
+#: 旧式（无规范修订）书的章节解析缓存（P6-01）。依据测量：20 万字旧式书
+#: 单章视图 350-394 ms，几乎全部花在「每次重读文件 + 重新解析全书」上；
+#: 章节结构只随文件本身变化，因此以 (绝对路径, mtime, 大小) 为键缓存。
+_CHAPTER_CACHE_MAX = 2
+_chapter_cache: "OrderedDict[tuple[str, float, int], list[dict]]" = OrderedDict()
+_chapter_cache_lock = threading.Lock()
+
+
+def clear_legacy_chapter_cache() -> None:
+    """清空旧式书章节缓存（测试隔离与数据目录切换时使用）。"""
+    with _chapter_cache_lock:
+        _chapter_cache.clear()
+
+
+def _load_legacy_chapters(filepath: str) -> list[dict]:
+    """旧式书的章节结构：命中缓存就复用，未命中才读文件并解析。
+
+    返回值是共享对象，调用方只读不改。
+    """
+    from text_processor.encoding import load
+
+    stat = os.stat(filepath)
+    key = (os.path.abspath(filepath), stat.st_mtime, stat.st_size)
+    with _chapter_cache_lock:
+        cached = _chapter_cache.get(key)
+        if cached is not None:
+            _chapter_cache.move_to_end(key)
+            return cached
+    chapters = parse_book_text(load(filepath))
+    with _chapter_cache_lock:
+        _chapter_cache[key] = chapters
+        _chapter_cache.move_to_end(key)
+        while len(_chapter_cache) > _CHAPTER_CACHE_MAX:
+            _chapter_cache.popitem(last=False)
+    return chapters
+
+
 def _load_revision_text(repo, db_path: str, revision_id: str) -> str | None:
     """取规范修订全文：优先命中进程内缓存，未命中才查库并写入（LRU 2）。"""
     key = (db_path or "", revision_id)
@@ -184,9 +221,7 @@ class ReaderService:
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"书籍文件已丢失: {filepath}")
 
-        from text_processor.encoding import load
-
-        chapters = parse_book_text(load(filepath))
+        chapters = _load_legacy_chapters(filepath)
         if not chapters:
             chapters = [{"title": "全文", "content": "", "paragraphs": []}]
         return BookData(

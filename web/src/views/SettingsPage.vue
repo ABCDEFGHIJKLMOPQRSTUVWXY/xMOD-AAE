@@ -452,6 +452,13 @@ onBeforeUnmount(() => previewEl?.pause())
           <label for="active-chars">活跃角色上限</label>
           <input id="active-chars" v-model="form.active_character_limit" type="number" min="1" step="1" />
         </div>
+        <div class="row">
+          <label for="reanalysis-convergence">重分析收敛</label>
+          <select id="reanalysis-convergence" v-model="form.reanalysis_convergence">
+            <option value="on">开启（下游输入未变就复用后文结果）</option>
+            <option value="off">关闭（命中块之后全部重跑）</option>
+          </select>
+        </div>
       </section>
 
       <section class="card">

@@ -34,6 +34,13 @@ describe('settings patch', () => {
     expect(changedSettingKeys(input())).toEqual([])
   })
 
+  it('submits the reanalysis convergence switch as a string enum', () => {
+    const state = input()
+    state.form.reanalysis_convergence = 'off'
+    expect(buildSettingsPatch(state)).toEqual({ reanalysis_convergence: 'off' })
+    expect(changedSettingKeys(state)).toEqual(['reanalysis_convergence'])
+  })
+
   it('implements the three secret states', () => {
     const typed = input({ secrets: { llm_api_key: 'sk-1', mimo_api_key: '' } })
     expect(buildSettingsPatch(typed)).toEqual({ llm_api_key: 'sk-1' })

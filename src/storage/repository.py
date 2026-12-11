@@ -1193,6 +1193,25 @@ class AnalysisRepository(TransactionalStorage):
             self._rollback(conn)
             raise RepositoryWriteError("mark_stale_chunks", exc) from exc
 
+    @atomic
+    def clear_stale_chunks(
+        self,
+        book_id: str,
+        revision_id: str,
+        chunk_plan_id: str,
+        chunk_ids: list[str],
+    ) -> int:
+        conn = self._connect()
+        try:
+            cleared = revisions.clear_stale_chunks(
+                conn, book_id, revision_id, chunk_plan_id, chunk_ids
+            )
+            self._commit(conn)
+            return cleared
+        except Exception as exc:
+            self._rollback(conn)
+            raise RepositoryWriteError("clear_stale_chunks", exc) from exc
+
     def list_stale_chunks(
         self, book_id: str, revision_id: str, chunk_plan_id: str
     ) -> list[dict]:

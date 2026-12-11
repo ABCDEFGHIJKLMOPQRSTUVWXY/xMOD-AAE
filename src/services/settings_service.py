@@ -38,7 +38,11 @@ FLOAT_KEYS: dict[str, tuple[float, float]] = {
     "confidence_threshold": (0.0, 1.0),
     "token_per_char": (0.1, 10.0),
 }
-ENUM_KEYS: dict[str, tuple[str, ...]] = {"llm_mode": ("ollama", "cloud")}
+ENUM_KEYS: dict[str, tuple[str, ...]] = {
+    "llm_mode": ("ollama", "cloud"),
+    # P6-01：重分析收敛（证明下游输入未变就复用后文结果）。可关闭回到保守传播。
+    "reanalysis_convergence": ("on", "off"),
+}
 TEXT_KEYS: tuple[str, ...] = (
     "llm_endpoint",
     "llm_model",

@@ -1,0 +1,76 @@
+{
+  "generated_at": "2026-12-11T17:05:45+0800",
+  "python": "3.11.4",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "config": {
+    "total_chars": 60000,
+    "chapter_chars": 2000,
+    "chunk_target_size": 500,
+    "target_chapter": 3,
+    "llm": "确定性桩（scripts/p6/measure_convergence.py::_stub_llm）"
+  },
+  "cases": {
+    "conservative": {
+      "convergence": false,
+      "new_character": null,
+      "text_chars": 60741,
+      "chapters": 30,
+      "chunks_total": 150,
+      "target_chapter": 3,
+      "target_first_sequence": 15,
+      "planned_from_target": 135,
+      "processed": 135,
+      "reused": 0,
+      "converged": false,
+      "converged_at": null,
+      "partial": false,
+      "stale": 0,
+      "llm_calls": 135,
+      "sql_statements": 10922,
+      "elapsed_sec": 0.933
+    },
+    "converged": {
+      "convergence": true,
+      "new_character": null,
+      "text_chars": 60741,
+      "chapters": 30,
+      "chunks_total": 150,
+      "target_chapter": 3,
+      "target_first_sequence": 15,
+      "planned_from_target": 135,
+      "processed": 5,
+      "reused": 130,
+      "converged": true,
+      "converged_at": 19,
+      "partial": false,
+      "stale": 0,
+      "llm_calls": 5,
+      "sql_statements": 442,
+      "elapsed_sec": 0.078
+    },
+    "changed": {
+      "convergence": true,
+      "new_character": "王五",
+      "text_chars": 60741,
+      "chapters": 30,
+      "chunks_total": 150,
+      "target_chapter": 3,
+      "target_first_sequence": 15,
+      "planned_from_target": 135,
+      "processed": 135,
+      "reused": 0,
+      "converged": false,
+      "converged_at": null,
+      "partial": false,
+      "stale": 0,
+      "llm_calls": 135,
+      "sql_statements": 19992,
+      "elapsed_sec": 7.024
+    }
+  },
+  "delta": {
+    "chunks_saved": 130,
+    "llm_calls_saved": 130,
+    "elapsed_ratio": 0.084
+  }
+}

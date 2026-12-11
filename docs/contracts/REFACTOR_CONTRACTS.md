@@ -113,6 +113,7 @@ P2-01 已落地的规范文本约定（此后新增解析都按这一套）：
 - **重分析范围**：`plan_reanalysis(chunks, direct_targets, propagation_cap)` 返回 (要重跑, 要标 stale, 是否截断)。直接命中块**一律重跑**（相距多远都不丢）；传播从最早命中块起最多 `propagation_cap` 块；截断点之后的非直接命中块标 stale。
 - **stale 的语义**：`stale_chunk_marks(book_id, revision_id, chunk_plan_id, chunk_id)`。旧结果仍可阅读，但不再作为检索输入、也不允许按旧指纹复用；该块重新发布时标记自动删除。
 - **任务完成口径**：出现 stale 或被截断 → 任务状态 `partial`（不是 `completed`），消息里给出 stale 数量；前端只认识旧 `state=done` 时由 `phase` 区分。
+- **收敛（P6-01）**：`reanalyze_range(convergence=None)` 读设置 `reanalysis_convergence`（`on`/`off`，默认 `on`，设置页可切换）。每块发布后比较**下一块的模型输入指纹**（提示词 + 解析上下文 + 角色别名身份投影）；一致则余下块按旧结果复用并提前收束，且撤销本轮为传播上限打上的 stale 标记、任务不报 `partial`。判据取数异常自动退回保守传播；`off` 时行为与 P2-06 完全一致。
 
 ## 3. 分析尝试与有效结果
 

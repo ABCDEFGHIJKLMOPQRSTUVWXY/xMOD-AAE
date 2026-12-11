@@ -10,6 +10,8 @@ export const TEXT_KEYS = [
   'narrator_driver',
   'narrator_voice',
   'ffmpeg_path',
+  // P6-01：重分析收敛开关（on/off）。默认开启，关闭后回到「命中块之后全部重跑」。
+  'reanalysis_convergence',
 ] as const
 
 export const NUMBER_KEYS = [
@@ -46,6 +48,7 @@ export const SETTINGS_DEFAULTS: Record<string, string> = {
   narrator_driver: '',
   narrator_voice: '',
   ffmpeg_path: '',
+  reanalysis_convergence: 'on',
   default_speed: '1',
   cache_size_limit_mb: '512',
   budget_tokens: '12000',

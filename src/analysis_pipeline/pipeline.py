@@ -10,9 +10,15 @@ from bisect import bisect_right
 from dataclasses import dataclass, replace
 
 from analysis_pipeline import budget as budget_module
+from analysis_pipeline import convergence as convergence_policy
 from analysis_pipeline import reuse as reuse_policy
 from analysis_pipeline import scene_detector
-from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, Analyzer
+from analysis_pipeline.analyzer import (
+    ANALYZER_VERSION,
+    PROMPT_VERSION,
+    Analyzer,
+    build_analysis_prompt,
+)
 from analysis_pipeline.budget import estimate_tokens
 from analysis_pipeline.candidates import (
     PreparedChunk,
@@ -23,6 +29,7 @@ from analysis_pipeline.chunk_builder import ParagraphUnit, build_chunks
 from analysis_pipeline.models import (
     AnalysisChunk,
     AnalysisResult,
+    ContextWindow,
     NewCharacter,
     SceneInfo,
     SpeakerAssignment,
@@ -42,6 +49,31 @@ class MarkedDialogue:
 
     segment_id: str
     text: str
+
+
+@dataclass
+class ChunkInputs:
+    """一块的模型输入与解析上下文（纯读快照，P6-01 复用同一份取数）。"""
+
+    context: ContextWindow
+    marked_text: str
+    dialogue_list: list[MarkedDialogue]
+    segment_list: list[dict]
+    manual: list[str]
+    resolution: ResolutionContext
+
+
+def _identity_rows(rows: list[dict] | None) -> list[list]:
+    """角色行只留与「能不能匹配到同一个人」有关的列。"""
+    return [
+        [
+            row.get("id"),
+            row.get("name"),
+            row.get("canonical_name"),
+            row.get("role_type"),
+        ]
+        for row in rows or []
+    ]
 
 
 def build_marked_text(
@@ -145,15 +177,13 @@ class AnalysisPipeline:
         return chunks
 
     # ── M4：单个 Chunk 的端到端分析 ────────────────────────────────
-    def compute_chunk(self, chunk: AnalysisChunk, context) -> PreparedChunk:
-        """调模型 + 解析 + 预览角色 + 校验；**不写任何表**（P1-03）。
+    def _prepare_inputs(self, chunk: AnalysisChunk, context) -> ChunkInputs:
+        """组装本块的模型输入与解析上下文（**纯读**：不调模型、不写表）。
 
-        唯一的副作用是 LLM 调用本身；它发生在任何事务之外。
+        compute_chunk 与 prompt_signature 共用：前者拿去调模型，后者给收敛判定
+        比对「下一块会不会读到不一样的东西」（P6-01）。
         """
         book_id = chunk.book_id
-        stages: list[StageRecord] = []
-        issues: list[str] = []
-
         dialogue_rows = self.repo.dialogue_segments_starting_in(
             book_id, chunk.global_start, chunk.global_end
         )
@@ -175,15 +205,58 @@ class AnalysisPipeline:
                         float(context.budget.get("token_per_char", 1.0)),
                     ),
                 )
+        return ChunkInputs(
+            context=context,
+            marked_text=marked_text,
+            dialogue_list=dialogue_list,
+            segment_list=segment_list,
+            manual=manual,
+            resolution=self._build_resolution_context(chunk, context),
+        )
 
-        raw = self.analyzer.analyze_chunk(context, marked_text, segment_list)
+    def prompt_signature(self, chunk: AnalysisChunk, context) -> str:
+        """下游块的输入指纹（P6-01 收敛判定用，纯读）。
+
+        覆盖三样东西：真实提示词、解析上下文（最近说话人/活跃角色/在场角色）、
+        全书角色别名身份投影。任一变化都不收敛。
+        """
+        inputs = self._prepare_inputs(chunk, context)
+        payload = {
+            "prompt": build_analysis_prompt(
+                inputs.context, inputs.marked_text, inputs.segment_list
+            ),
+            "recent_speakers": list(inputs.resolution.recent_speakers),
+            "scene_characters": _identity_rows(inputs.resolution.scene_characters),
+            "active_characters": _identity_rows(inputs.resolution.active_characters),
+            "identity": convergence_policy.identity_projection(
+                self.repo, chunk.book_id
+            ),
+        }
+        return convergence_policy.signature(payload)
+
+    def compute_chunk(self, chunk: AnalysisChunk, context) -> PreparedChunk:
+        """调模型 + 解析 + 预览角色 + 校验；**不写任何表**（P1-03）。
+
+        唯一的副作用是 LLM 调用本身；它发生在任何事务之外。
+        """
+        book_id = chunk.book_id
+        stages: list[StageRecord] = []
+        issues: list[str] = []
+        inputs = self._prepare_inputs(chunk, context)
+        context = inputs.context
+        dialogue_list = inputs.dialogue_list
+        manual = inputs.manual
+
+        raw = self.analyzer.analyze_chunk(
+            context, inputs.marked_text, inputs.segment_list
+        )
         stages.append(StageRecord("analyze"))
 
         result = self._parse_result(chunk, raw, dialogue_list)
         resolver = CharacterResolver(
             self.repo, book_id, create_threshold=self.create_threshold
         )
-        res_ctx = self._build_resolution_context(chunk, context)
+        res_ctx = inputs.resolution
         offered = {c.prompt_id: c for c in context.active_characters}
         suggested_ids = {
             item["segment_id"]: offered[item["speaker_id"]].character_id

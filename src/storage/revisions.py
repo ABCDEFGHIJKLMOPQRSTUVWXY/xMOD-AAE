@@ -667,6 +667,26 @@ def clear_stale_chunk(
     )
 
 
+def clear_stale_chunks(
+    conn: sqlite3.Connection,
+    book_id: str,
+    revision_id: str,
+    chunk_plan_id: str,
+    chunk_ids: list[str],
+) -> int:
+    """批量清除 stale 标记（重分析证明下游输入未变时，P6-01）。"""
+    cleared = 0
+    for chunk_id in chunk_ids:
+        conn.execute(
+            """DELETE FROM stale_chunk_marks
+               WHERE book_id = ? AND revision_id = ? AND chunk_plan_id = ?
+                 AND chunk_id = ?""",
+            (book_id, revision_id, chunk_plan_id, chunk_id),
+        )
+        cleared += 1
+    return cleared
+
+
 def list_stale_chunks(
     conn: sqlite3.Connection,
     book_id: str,

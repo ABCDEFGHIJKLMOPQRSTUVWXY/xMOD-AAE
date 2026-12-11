@@ -71,8 +71,10 @@ def test_reanalyze_single_segment_overrides(env, monkeypatch):
     _scripted_post(monkeypatch, gt_by_text)
 
     progress = []
+    # 本条验证的是「传播」语义（P6-01 收敛默认开，会按证书提前收束），
+    # 因此显式关掉收敛，让它跑完整的保守范围。
     reanalyzed = service.reanalyze_range(
-        book_id, segment_ids=[seg_id],
+        book_id, segment_ids=[seg_id], convergence=False,
         progress_cb=lambda current, total, _message: progress.append((current, total)),
     )
     expected_chunk = _chunk_id_of_segment(service, repo, book_id, target)
@@ -112,7 +114,7 @@ def test_reanalyze_chapter_scope(env, monkeypatch):
             })()
     _scripted_post(monkeypatch, gt_by_text)
 
-    reanalyzed = service.reanalyze_range(book_id, chapter_index=0)
+    reanalyzed = service.reanalyze_range(book_id, chapter_index=0, convergence=False)
     assert reanalyzed, "第一章应被重分析"
 
     updated = _seg_text(repo, book_id, "是他回来了。")
