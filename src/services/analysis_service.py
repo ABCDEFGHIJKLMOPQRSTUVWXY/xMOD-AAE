@@ -14,7 +14,12 @@ import sys
 from analysis_pipeline import budget as budget_api
 from analysis_pipeline import convergence as convergence_policy
 from analysis_pipeline import reuse as reuse_policy
-from analysis_pipeline.analyzer import ANALYZER_VERSION, PROMPT_VERSION, make_llm_caller
+from analysis_pipeline.analyzer import (
+    ANALYZER_VERSION,
+    PROMPT_VERSION,
+    ExtractionFlags,
+    make_llm_caller,
+)
 from analysis_pipeline.context_builder import ContextBuilder
 from analysis_pipeline.models import NarrativeState
 from analysis_pipeline.pipeline import AnalysisPipeline
@@ -119,6 +124,8 @@ class AnalysisService:
         # P6-02：检索模式（structured 默认 / hybrid 需已建索引）与 embedding 模型。
         self.retrieval_mode = "structured"
         self.embedding_model = ""
+        # P6-03：抽取开关（默认全开）；用于诊断与报告展示。
+        self.extraction = ExtractionFlags()
 
     @classmethod
     def build(
@@ -179,6 +186,8 @@ class AnalysisService:
             "confidence_threshold", v2_float("confidence_threshold", 0.8)
         )
 
+        # P6-03：高级知识抽取的逐项开关（默认全开）。
+        extraction = ExtractionFlags.from_settings(settings)
         plan_config = budget_api.plan_config(
             model=str(settings.get("llm_model", "")),
             prompt_version=PROMPT_VERSION,
@@ -191,6 +200,7 @@ class AnalysisService:
             output_reserve_tokens=output_reserve,
             token_per_char=token_per_char,
             active_character_limit=char_limit,
+            extraction=extraction.as_dict(),
         )
         pipeline = AnalysisPipeline(
             repo,
@@ -202,6 +212,7 @@ class AnalysisService:
             timeout_sec=timeout,
             create_threshold=create_threshold,
             plan_config=plan_config,
+            extraction=extraction,
         )
         builder = ContextBuilder(
             budget_tokens=budget,
@@ -215,6 +226,7 @@ class AnalysisService:
         service.memory_wake_window = v2_int("memory_wake_window", 5)
         service.llm_model = str(settings.get("llm_model", ""))
         service.plan_config = plan_config
+        service.extraction = extraction
         service.retrieval_mode = str(
             settings.get("retrieval_mode", "structured") or "structured"
         ).strip().lower()

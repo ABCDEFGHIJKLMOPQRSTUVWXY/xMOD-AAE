@@ -166,9 +166,15 @@ def plan_config(
     output_reserve_tokens: int,
     token_per_char: float,
     active_character_limit: int,
+    extraction: dict | None = None,
 ) -> dict:
-    """构成「计划」的全部输入；任一字段变化都必须得到新计划。"""
-    return {
+    """构成「计划」的全部输入；任一字段变化都必须得到新计划。
+
+    extraction（P6-03）：**默认全开时不写入配置**，于是既有书籍的计划指纹保持
+    不变、不会被无谓地判为新计划；关掉任一项才新增这个维度（提示词随之改变，
+    旧结果不能再复用）。
+    """
+    config = {
         "planner_version": PLANNER_VERSION,
         "model": model,
         "prompt_version": prompt_version,
@@ -182,6 +188,11 @@ def plan_config(
         "token_per_char": round(float(token_per_char), 6),
         "active_character_limit": int(active_character_limit),
     }
+    if extraction is not None and not all(bool(v) for v in extraction.values()):
+        config["extraction"] = {
+            key: bool(extraction.get(key, True)) for key in sorted(extraction)
+        }
+    return config
 
 
 def plan_fingerprint(config: dict) -> str:

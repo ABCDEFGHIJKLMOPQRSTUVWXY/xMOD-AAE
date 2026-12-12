@@ -17,6 +17,7 @@ from analysis_pipeline.analyzer import (
     ANALYZER_VERSION,
     PROMPT_VERSION,
     Analyzer,
+    ExtractionFlags,
     build_analysis_prompt,
 )
 from analysis_pipeline.budget import estimate_tokens
@@ -128,6 +129,7 @@ class AnalysisPipeline:
         timeout_sec: float = 120.0,
         create_threshold: float = 0.8,
         plan_config: dict | None = None,
+        extraction: "ExtractionFlags | None" = None,
     ):
         self.repo = repo
         self.chunk_target_size = chunk_target_size
@@ -141,8 +143,12 @@ class AnalysisPipeline:
         self.plan_fingerprint = (
             budget_module.plan_fingerprint(self.plan_config) if self.plan_config else ""
         )
+        # P6-03：高级知识抽取的逐项开关（默认全开＝改造前行为）。
+        self.extraction = extraction or ExtractionFlags()
         self.analyzer = Analyzer(
-            call_llm or (lambda *a, **k: None), timeout_sec=timeout_sec
+            call_llm or (lambda *a, **k: None),
+            timeout_sec=timeout_sec,
+            extraction=self.extraction,
         )
         # 最近一次 build_chunks 的规则场景边界（run_chunk 用来回填
         # scenes.confidence，避免该字段恒为 0.0）。
@@ -412,6 +418,11 @@ class AnalysisPipeline:
         book_id = prepared.book_id
         chunk = prepared.chunk
         result = prepared.candidate
+
+        # P6-03：禁用项在发布边界再丢一次——不依赖上游是否已经屏蔽，
+        # 也不让「模型不听话」的字段进入结果投影与知识库。
+        for field_name in self.extraction.disabled_fields():
+            setattr(result, field_name, [])
 
         # 本 chunk 的派生行：先清后写，同一个事务。
         # analysis_results 不清：它是按版本追加的历史，读取走「最新一条」（P1-07）。

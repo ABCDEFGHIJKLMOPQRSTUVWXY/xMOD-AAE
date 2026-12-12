@@ -81,6 +81,11 @@ def _parse_args() -> argparse.Namespace:
                     default=METRIC_FLOORS["dialogue_coverage"])
     ap.add_argument("--no-gate", action="store_true",
                     help="只输出指标、不做门禁判定（调试用；恒返回 0）")
+    # P6-03 消融：逐项关掉高级知识抽取（默认全开）。
+    ap.add_argument("--no-facts", action="store_true", help="不抽取 facts")
+    ap.add_argument("--no-events", action="store_true", help="不抽取 events")
+    ap.add_argument("--no-relationships", action="store_true",
+                    help="不抽取 relationship_updates")
     return ap.parse_args()
 
 
@@ -149,6 +154,14 @@ def main() -> int:
     ):
         if value:
             settings[key] = str(value)
+
+    for flag, key in (
+        (args.no_facts, "extract_facts"),
+        (args.no_events, "extract_events"),
+        (args.no_relationships, "extract_relationships"),
+    ):
+        if flag:
+            settings[key] = "off"
 
     if settings["llm_mode"] == "cloud" and (
         not settings["llm_endpoint"] or not settings["llm_api_key"]

@@ -44,6 +44,10 @@ ENUM_KEYS: dict[str, tuple[str, ...]] = {
     "reanalysis_convergence": ("on", "off"),
     # P6-02：检索模式。hybrid 需要先建向量索引，缺索引/embedding 不可用时自动退回结构化。
     "retrieval_mode": ("structured", "hybrid"),
+    # P6-03：高级知识抽取的逐项开关（事实/事件/关系）。关闭会改变计划指纹。
+    "extract_facts": ("on", "off"),
+    "extract_events": ("on", "off"),
+    "extract_relationships": ("on", "off"),
 }
 TEXT_KEYS: tuple[str, ...] = (
     "llm_endpoint",

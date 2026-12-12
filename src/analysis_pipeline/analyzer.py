@@ -9,12 +9,79 @@
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping
 
 from analysis_pipeline.models import ContextWindow
 
 PROMPT_VERSION = "speaker-v1.1"
 ANALYZER_VERSION = "0.2"
+
+
+@dataclass(frozen=True)
+class ExtractionFlags:
+    """高级知识抽取的逐项开关（P6-03）。
+
+    默认全开 = 改造前行为；关闭一项就追加禁用指令，并在解析/发布两侧丢弃该字段，
+    模型「不听话」也不会把禁用知识写进库。
+    """
+
+    facts: bool = True
+    events: bool = True
+    relationships: bool = True
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, Any] | None) -> "ExtractionFlags":
+        data = settings or {}
+
+        def enabled(key: str) -> bool:
+            raw = str(data.get(key, "on") or "on").strip().lower()
+            return raw not in {"off", "0", "false", "no", "disabled"}
+
+        return cls(
+            facts=enabled("extract_facts"),
+            events=enabled("extract_events"),
+            relationships=enabled("extract_relationships"),
+        )
+
+    @property
+    def all_enabled(self) -> bool:
+        return self.facts and self.events and self.relationships
+
+    def disabled_fields(self) -> list[str]:
+        """被禁用的**输出字段名**（与提示词里的 JSON 键一致）。"""
+        fields: list[str] = []
+        if not self.relationships:
+            fields.append("relationship_updates")
+        if not self.events:
+            fields.append("events")
+        if not self.facts:
+            fields.append("facts")
+        return fields
+
+    def as_dict(self) -> dict:
+        return {
+            "facts": self.facts,
+            "events": self.events,
+            "relationships": self.relationships,
+        }
+
+
+def build_system_prompt(flags: ExtractionFlags) -> str:
+    """系统提示词：默认原样返回全量版（保证既有提示词零漂移）。
+
+    有禁用项时只在末尾追加一段禁用指令——不重排 schema，前缀缓存与既有版本
+    都不受影响，节省体现在输出侧（模型不再生成这些 section）。
+    """
+    if flags.all_enabled:
+        return _SYSTEM_PROMPT
+    disabled = "、".join(flags.disabled_fields())
+    return (
+        _SYSTEM_PROMPT
+        + "\n\n本次分析禁用以下输出字段："
+        + disabled
+        + "。这些字段必须输出为空数组 []，不得包含任何内容。"
+    )
 
 _SYSTEM_PROMPT = """你是文学分析助手。给定一段小说文本与上下文，输出结构化 JSON 分析结果。
 规则：
@@ -123,11 +190,17 @@ class Analyzer:
         self,
         call_llm: Callable,
         timeout_sec: float = 120.0,
-        system_prompt: str = _SYSTEM_PROMPT,
+        system_prompt: str | None = None,
+        extraction: ExtractionFlags | None = None,
     ):
         self._call_llm = call_llm
         self._timeout_sec = timeout_sec
-        self._system_prompt = system_prompt
+        self._extraction = extraction or ExtractionFlags()
+        self._system_prompt = (
+            system_prompt
+            if system_prompt is not None
+            else build_system_prompt(self._extraction)
+        )
         #: 最近一次调用实测用量（网关返回才有；与预算估算分开记录）。
         self.last_usage: dict | None = None
         #: 最近一次调用的实际尝试次数（格式自纠错会到 2）。
@@ -174,7 +247,15 @@ class Analyzer:
         self.last_usage = self._read_usage()
         if not isinstance(result, dict):
             return None
-        return self._normalize(result, {s["segment_id"] for s in segment_list})
+        return self._mask_disabled(
+            self._normalize(result, {s["segment_id"] for s in segment_list})
+        )
+
+    def _mask_disabled(self, normalized: dict) -> dict:
+        """禁用项一律清空：不依赖模型是否遵守提示词（P6-03）。"""
+        for field_name in self._extraction.disabled_fields():
+            normalized[field_name] = []
+        return normalized
 
     def _read_usage(self) -> dict | None:
         """调用方若带上 last_usage() 就取实测用量；没有返回 None，不伪造。"""
