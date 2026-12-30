@@ -2,7 +2,7 @@
 
 适用对象：P5-01 生成的发布候选（应用 0.1.0 / 契约 1 / 数据库 11）。验证环境：Windows 11 + Python 3.11.4；Linux/macOS 未验证。
 
-> M1（Studio，2026-12-28）之后：数据库迁移目标为 **12**（新增 `studio_*` 五表）、契约仍为 **1** 但 `schemaDigest` 变为 `21dee498242a748f`。下文产物清单与版本清单仍是 P5-01 候选；重新发布时按 `scripts/p5/build_release.py` 重建 wheel/清单并重新生成 `--check` 对拍值。
+> M1（Studio，2026-12-28）之后：数据库迁移目标为 **12**（新增 `studio_*` 五表）、契约仍为 **1** 但 `schemaDigest` 现为 `7914266208645332`（2026-12-30 增补 `rateMode` 字段后；M1 时为 `21dee498242a748f`）。下文产物清单与版本清单仍是 P5-01 候选；重新发布时按 `scripts/p5/build_release.py` 重建 wheel/清单并重新生成 `--check` 对拍值。
 
 ## 1. 产物
 

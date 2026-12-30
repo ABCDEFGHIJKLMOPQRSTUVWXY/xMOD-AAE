@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  STUDIO_PITCH_UI_MAX,
+  STUDIO_PITCH_UI_MIN,
   addInlineTag,
   describeRoleVoice,
   formatClock,
@@ -18,14 +20,22 @@ describe('studioParams helpers', () => {
       emotion: { tags: ['悲伤'], intensity: 1, text: '' },
       pitchSt: 2,
       rate: 1,
+      rateMode: 'atempo',
       volumeDb: 0,
       pauseBeforeMs: 0,
       pauseAfterMs: 0,
       inlineTags: [],
     })
     expect(fullParams(undefined).emotion.tags).toEqual([])
+    expect(fullParams({ rateMode: 'instruction' }).rateMode).toBe('instruction')
     full.emotion.tags.push('愤怒')
     expect(raw.emotion.tags).toEqual(['悲伤'])
+  })
+
+  it('uses P0 listening pitch UI bounds of ±2', () => {
+    expect(fullParams({ pitchSt: 2 }).pitchSt).toBe(2)
+    expect(STUDIO_PITCH_UI_MIN).toBe(-2)
+    expect(STUDIO_PITCH_UI_MAX).toBe(2)
   })
 
   it('toggleEmotionTag adds, removes and caps at three tags', () => {

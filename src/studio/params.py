@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -35,6 +35,10 @@ MIMO_MODEL_VOICEDESIGN = "mimo-v2.5-tts-voicedesign"
 MIMO_MODEL_VOICECLONE = "mimo-v2.5-tts-voiceclone"
 
 VOICE_MODES = ("preset", "voicedesign", "voiceclone")
+#: 语速实现方式：atempo=本地后处理（默认，时长精确）；instruction=MiMo 指令（更自然、时长有偏差）。
+#: voicedesign 的 user 固定为音色描述，无法发送指令 → 始终按 atempo 生效。
+RATE_MODES = ("atempo", "instruction")
+RateMode = Literal["atempo", "instruction"]
 
 #: MiMo 官方文档推荐风格标签里与情绪相关的一组（前端 chip 用）。
 EMOTION_TAG_GROUPS: list[tuple[str, list[str]]] = [
@@ -119,6 +123,7 @@ class StudioLineParams(BaseModel):
     emotion: StudioEmotion = Field(default_factory=StudioEmotion)
     pitchSt: float = Field(default=0.0, ge=PITCH_RANGE[0], le=PITCH_RANGE[1])
     rate: float = Field(default=1.0, ge=RATE_RANGE[0], le=RATE_RANGE[1])
+    rateMode: RateMode = Field(default="atempo")
     volumeDb: float = Field(default=0.0, ge=VOLUME_RANGE[0], le=VOLUME_RANGE[1])
     pauseBeforeMs: int = Field(default=0, ge=0, le=PAUSE_MAX_MS)
     pauseAfterMs: int = Field(default=0, ge=0, le=PAUSE_MAX_MS)
@@ -159,6 +164,7 @@ def normalize_params(value: StudioLineParams | dict | None) -> StudioLineParams:
         ),
         pitchSt=_round(params.pitchSt, 0.25),
         rate=_round(params.rate, 0.01),
+        rateMode=params.rateMode,
         volumeDb=_round(params.volumeDb, 0.1),
         pauseBeforeMs=int(params.pauseBeforeMs),
         pauseAfterMs=int(params.pauseAfterMs),
@@ -235,19 +241,29 @@ def _intensity_word(intensity: float) -> str:
     return "很轻"
 
 
+def effective_rate_mode(voice_mode: str, params: StudioLineParams) -> RateMode:
+    """实际生效的语速模式：voicedesign 无法发指令 → 一律按本地 atempo 处理。"""
+    if voice_mode == "voicedesign":
+        return "atempo"
+    return params.rateMode
+
+
 def build_style_instruction(params: StudioLineParams) -> str:
     """构造 user 消息的自然语言表演指令（预设/克隆模式使用）。
 
-    完全中性（无标签/无指导/强度 1.0）时返回空串——此时不向 MiMo
-    发送 user 内容，行为与既有阅读器驱动一致。
-    语速（rate）由本地 atempo 后处理实现，不进入 MiMo 指令（P0 ④ 结论）。
+    完全中性（无标签/无指导/强度 1.0，且语速不产生指令）时返回空串——此时
+    不向 MiMo 发送 user 内容，行为与既有阅读器驱动一致。
+    - ``rateMode="atempo"``（默认）：语速由本地 atempo 后处理实现，不进入指令；
+    - ``rateMode="instruction"``：语速写入指令（更自然但时长偏差大，见 P0 ④/听测）。
     """
     tags = params.emotion.tags
     guide = params.emotion.text
+    use_instruction_rate = params.rateMode == "instruction" and params.rate != 1.0
     neutral = (
         not tags
         and not guide
         and params.emotion.intensity == 1.0
+        and not use_instruction_rate
     )
     if neutral:
         return ""
@@ -258,6 +274,10 @@ def build_style_instruction(params: StudioLineParams) -> str:
     parts.append(f"用{tone}的语气说话")
     if params.emotion.intensity != 1.0:
         parts.append(f"情绪强度{_intensity_word(params.emotion.intensity)}")
+    if use_instruction_rate:
+        percent = int(round(abs(params.rate - 1.0) * 100))
+        direction = "快" if params.rate > 1.0 else "慢"
+        parts.append(f"语速比平时{direction}{percent}%")
     return "，".join(parts) + "。"
 
 
@@ -305,7 +325,10 @@ def build_cache_fingerprint(
 
     - 不含本地路径/base64（样本用 sample_hash 代替）；
     - 含 ``post_rev`` 与后处理参数（半音偏移、音量、语速）——后处理也属于输出；
-      语速对所有模式（含 voicedesign）都经本地 atempo 生效，故 rate 始终入指纹；
+      语速对所有模式（含 voicedesign）都有一条生效路径，故 rate 始终入指纹；
+    - rate != 1.0 时附 ``rateMode``（实际生效模式）：atempo 走本地后处理，
+      instruction 写入 MiMo 指令（voicedesign 无法发指令 → 实际按 atempo，
+      指纹与 atempo 相同，不因切换模式造成无谓缓存失效）；
     - voicedesign 模式下 user 是音色描述，情绪强度/指导不发送，也不进指纹；
       情绪标签仍会进入 assistant 前缀，因此照常影响指纹。
     """
@@ -321,6 +344,8 @@ def build_cache_fingerprint(
         "rate": params.rate,
         "volumeDb": params.volumeDb,
     }
+    if params.rate != 1.0:
+        fingerprint["rateMode"] = effective_rate_mode(mode, params)
     if mode == "voiceclone":
         fingerprint["sampleHash"] = str(role.get("sample_hash") or "")
     return fingerprint

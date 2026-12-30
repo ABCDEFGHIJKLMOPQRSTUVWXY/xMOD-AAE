@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：21dee498242a748f
+// 契约版本：1；schema digest：7914266208645332
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "21dee498242a748f" as const
+export const CONTRACT_SCHEMA_DIGEST = "7914266208645332" as const
 
 export interface AckResult {
   ok: boolean
@@ -509,6 +509,7 @@ export interface StudioLineParams {
   emotion?: StudioEmotion
   pitchSt?: number
   rate?: number
+  rateMode?: "atempo" | "instruction"
   volumeDb?: number
   pauseBeforeMs?: number
   pauseAfterMs?: number

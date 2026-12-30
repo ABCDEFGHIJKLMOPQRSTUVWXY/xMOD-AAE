@@ -99,6 +99,7 @@ def test_studio_full_flow(api):
     assert line["status"] == "pending"
     assert line["params"]["emotion"]["tags"] == ["悲伤"]
     assert line["params"]["rate"] == 1.0  # 默认值补齐
+    assert line["params"]["rateMode"] == "atempo"
 
     # 渲染（命中第一句）→ takes → force 再渲染
     rendered = client.post(

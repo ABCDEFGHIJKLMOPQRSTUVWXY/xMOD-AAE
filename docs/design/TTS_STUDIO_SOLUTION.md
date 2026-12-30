@@ -144,8 +144,9 @@ CREATE INDEX IF NOT EXISTS idx_studio_roles_project ON studio_roles(project_id);
 | `emotion.tags` | `list[str]`，≤3 个，每个 ≤16 字 | `[]` | 情绪/风格标签（如 `["悲伤"]`） | MiMo `(标签)` 前缀 + 指令 |
 | `emotion.intensity` | `float` 0.0–2.0 | `1.0` | 强度：0.5 轻/1.0 正常/1.8 强 | 指令措辞（见 §5.4） |
 | `emotion.text` | `str` ≤120 字 | `""` | 自由表演指导（导演式，追加到指令） | MiMo `user` 指令 |
-| `pitch_st` | `float` -12.0–12.0，UI 限制 ±6，步长 0.25 | `0.0` | 整句半音偏移（保时长） | **本地后处理**（rubberband） |
-| `rate` | `float` 0.5–2.0 | `1.0` | 语速倍率（>1 更快） | **本地后处理**（ffmpeg atempo，P0 后改；见 §19） |
+| `pitch_st` | `float` -12.0–12.0，UI 限制 ±2（2026-12-30 听测后缩窄），步长 0.25 | `0.0` | 整句半音偏移（保时长） | **本地后处理**（rubberband） |
+| `rate` | `float` 0.5–2.0 | `1.0` | 语速倍率（>1 更快） | `rate_mode=atempo`：**本地后处理**；`instruction`：MiMo 指令（见 §20） |
+| `rate_mode`（API `rateMode`） | `"atempo"` \| `"instruction"` | `"atempo"` | 语速实现：本地 atempo（时长精确）/ MiMo 指令（听感更自然、时长有偏差）；voicedesign 无法发指令→实际按 atempo | params + renderer |
 | `volume_db` | `float` -12.0–+6.0 | `0.0` | 句级增益 | **本地后处理**（ffmpeg volume） |
 | `pause_before_ms` | `int` 0–3000 | `0` | 句前静音 | **本地拼接** |
 | `pause_after_ms` | `int` 0–3000 | `0` | 句后静音 | **本地拼接** |
@@ -162,15 +163,16 @@ CREATE INDEX IF NOT EXISTS idx_studio_roles_project ON studio_roles(project_id);
   "studioRev": 1,
   "postRev": 1,                  // 后处理算法/参数版本（rubberband/atempo）
   "model": "mimo-v2.5-tts-voiceclone",
-  "user": "",                    // 最终 user 内容：执行指令（不含语速）或 voicedesign 描述
+  "user": "",                    // 最终 user 内容：执行指令（instruction 模式含语速）或 voicedesign 描述
   "assistant": "(悲伤)你好（叹气）。",
   "pitchSt": 0.0,
-  "rate": 1.0,                   // 2026-12-30 起对所有模式入指纹（本地 atempo）
+  "rate": 1.0,                   // 对所有模式入指纹（2026-12-30 起）
+  "rateMode": "atempo",          // 仅 rate != 1.0 时写入实际生效模式；voicedesign 恒 atempo
   "volumeDb": 0.0,
   "sampleHash": "…"              // 仅 voiceclone
 }
 ```
-> 2026-12-30 落地（§16/§19）：`rate` 改为本地 atempo 后，`user` 不再包含语速；`rate` 始终入指纹（含 voicedesign）。voicedesign 下 `user` 固定为音色描述，且强度/指导不发送、不做后处理 → 不入指纹；情绪标签仍进入 `assistant` 前缀 → 照常影响指纹。
+> 2026-12-30 落地（§16/§19/§20）：语速改为双模式后（`rateMode`）——`atempo` 模式 `user` 不含语速、由本地后处理执行；`instruction` 模式语速写入 `user` 指令、不跑 atempo；`rate != 1.0` 时 `rateMode`（取实际生效值，voicedesign 恒 `atempo`）入指纹，rate=1 时两模式输出相同不入指纹。voicedesign 下 `user` 固定为音色描述，强度/指导不发送、不做后处理 → 不入指纹；情绪标签仍进入 `assistant` 前缀 → 照常影响指纹。
 - 路径、base64、绝对路径**不进**指纹（`sample_path` 用 `sample_hash` 代替）。
 - 缓存文件：原始 TTS 响应不单独作为行缓存；一次渲染 = 一次 MiMo 调用（命中则不调）+ 本地后处理，结果按 `cache_params` 的键落盘（复用 `CacheManager` 的原子发布/旧键兼容机制，独立命名空间目录 `cache/studio`）。
 - 现有 `CacheManager.get_cache_key(text, voice, speed, driver_id, voice_params)` 的 `speed` 不参与键；Studio 的 `rate` 必须放进 `cache_params`（不能复用播放 speed）。
@@ -233,7 +235,7 @@ ffmpeg -hide_banner -y -i in.wav -af "rubberband=pitch=<ratio>:tempo=1:formant=p
 ratio = 2 ** (pitch_st / 12)
 ```
   已确认本机 ffmpeg 8.0.1-full 含 `rubberband` 滤镜，选项含 `pitch/tempo/formant/pitchq`。`formant` 默认 `shifted`，方案取 `preserved` 以保持角色音色（**P0 ⑤ 听测：preserved/shifted 均评 `both_bad`、无偏好 → 保持 `preserved` 默认**）。
-- 边界：当前 UI 限 ±6 并在 `|pitch_st| > 4` 提示；服务端仍允许 ±12。**P0 ⑤ 听测（2026-12-30）**：±2 自然度仅 2–3/5、±4 为 1–2/5 且判「不可接受」；建议 UI 缩至 ±2（听测页 `shrink` 选项文案为缩小到 ±4，与 `accept_pm4=no` 冲突，待确认后再改码）。`pitch_st == 0` 完全跳过后处理（`pitch_st` 仍入指纹，音频与不处理相同）。
+- 边界：**UI 限 ±2**（2026-12-30 用户听测后确认并改码，§20；步长 0.25；检查器提示「±4 起不可接受」）；服务端仍允许 ±12。**P0 ⑤ 听测**：±2 自然度仅 2–3/5、±4 为 1–2/5 且判「不可接受」→ 自然度目标 ≥4/5 未达标，保持 `preserved` 默认并缩窄 UI。`pitch_st == 0` 完全跳过后处理（`pitch_st` 仍入指纹，音频与不处理相同）。
 - 顺序：MiMo WAV → 音量增益（`volume=<dB>dB`）→ 音高偏移（rubberband）→ 语速（`atempo=<rate>`，§19）→ 统一采样率 24 kHz mono 16-bit 写缓存。默认（0/0/1.0）跳过。
 - 失败策略：ffmpeg 非零退出/输出为空 → 该句渲染失败（`failed`，error 记录 stderr 末尾 800 字符），不产出未移调音频。
 - 验证（PoC ⑤ / 单测）：时长变化 ≤ 20 ms；F0 中位数比 ≈ `2^(st/12)`（±1.5%）→ 客观达标（误差 0.33%–1.34%）；**听测自然度 ≥4/5 未达标**（±2 2–3 分、±4 1–2 分，见 §18.4）。
@@ -249,7 +251,11 @@ ratio = 2 ** (pitch_st / 12)
 ```
 - 情绪标签表达：直接列出 `emotion.tags`（如「悲伤、压低」）；无标签时写「自然」。
 - 强度措辞：<0.75「轻微克制」/ 0.75–1.3「正常」/ >1.3「强烈夸张」；自由文本 `emotion.text` 原样优先（用户自定义覆盖模板后半句）。
-- `rate`：`rate=1.0` 不出现在指令；否则换算百分比 `round((rate-1)*100)`，写「语速比平时快/慢 N%」。**P0 ④ 结论（2026-12-30）**：MiMo 指令不可靠——rate=0.8 实测时长比均值 1.642（目标 1.25，偏慢 31%）、rate=1.25 均值 0.864（目标 0.8），且同请求（含 rate=1.0）自带 ±7–15% 漂移；本地 `atempo=rate`（与 rate 同向）误差 ≤0.11%。**改为本地 atempo 实现**（保音高、不改音色；逐级 0.5–2.0 可实现），参数与 `post_rev` 记录；已于 2026-12-30 改码（见 §19）。
+- `rate`：**双模式（`rateMode`，默认 `atempo`；2026-12-30 改码，见 §19/§20）**：
+  - `atempo`（默认）：不写入指令，`rate != 1.0` 时本地 `atempo=rate`（时长精确；P0 听测自然度 3–4/5）；
+  - `instruction`：`rate != 1.0` 时写回指令 `语速比平时快/慢 N%`（`N = round(|rate-1|*100)`），不跑 atempo（听感更自然 4–5/5，但时长偏差大：0.8 实测均值 1.642× 目标 1.25×，且个别样本吞字/读错）；
+  - voicedesign 的 `user` 固定为音色描述、无法发送指令 → 一律按 `atempo` 生效（指纹同 atempo）。
+  - P0 听测后用户选择双模式，兼顾「默认时长精确」与「需要自然度时可选指令」。
 - `style_tags`：`emotion.tags` 原样 → `(标签1 标签2)` 前缀；空则不加。
 - 行内标签：`inline_tags` 按 `at` 插入 `assistant` 文本；有效标签建议以官方示例为准（UI 提供快捷按钮：`（叹气）`、`（轻笑）`、`（苦笑）`、`（语速加快）`、`（沉默片刻）`、`（小声）`、`（提高音量）`、`（哽咽）` 等；用户也可输入自定义，服务端只做长度/换行校验）。
 - 语速/音量/停顿/半音均**不**改动用户正文；全部由指令/后处理实现，正文原样可追溯。
@@ -307,7 +313,7 @@ UI 多选最多 3 个；显示中文标签，存储原词。
 1. 读行/角色/项目；组装 `params` → 归一化 → `cache_params`（§4.2）；
 2. `cache_key = CacheManager.get_cache_key(text, voice_id, driver="mimo", speed=1.0, voice_params=cache_params)`；目录 `cache/studio/<project_id>/`；
 3. 命中：直接读音频 → 更新 take/行（若 `force` 或参数变化则重新建 take 或选已有 take；不重复调 API）；
-4. 未命中：`tts_client.synthesize_mimo(...)` → WAV bytes → 写临时文件 → 后处理（音量/半音/语速 atempo）→ 校验（可解码、时长>0）→ 原子落盘为 `<cache_key>.wav`；
+4. 未命中：`tts_client.synthesize_mimo(...)` → WAV bytes → 写临时文件 → 后处理（音量/半音；`rateMode=atempo` 时的语速 atempo；`instruction` 的语速已进指令，不再处理音频）→ 校验（可解码、时长>0）→ 原子落盘为 `<cache_key>.wav`；
 5. 写 `studio_takes`（若同 `cache_key` 已有 take 则复用该 take 并设为 selected）；更新行 `status=ok, audio_key, duration_ms, error=''`；
 6. 异常：`status=failed, error=...`；保留旧 `audio_key`；API 返回 4xx/5xx 由路由映射（校验类 400/404/409，外部调用失败 502）。
 - `force=True`：跳过缓存直接调用（PoC/重新掷骰子用）；新 take 插入并 selected。
@@ -538,7 +544,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | voicedesign 跨句音色漂移 | 角色声音不一致 | PoC ①；默认走「样本固化 + voiceclone」；preset 回退 |
 | 指令控制情绪/语速不精确 | 用户觉得「调了没变化」 | 参数能力如实标注；PoC ②④ 定边界；语速可切本地后处理；UI 用「近似」提示；生成历史重 roll |
 | 同参数重生成结果不同 | 不可复现 | 生成历史 + 锁定；文档/UI 说明非确定性；缓存命中同参数不重调（除非 force） |
-| rubberband 听测/失真 | 半音偏移不自然 | PoC ⑤；UI 限 ±6 并提示；默认 formant=preserved；可退回 ffmpeg `asetrate+atempo` 或缩小范围 |
+| rubberband 听测/失真 | 半音偏移不自然 | PoC ⑤ 听测：±4 起不可接受 → UI 限 ±2 并提示（§20）；默认 formant=preserved；可退回 ffmpeg `asetrate+atempo` |
 | 费用与限流 | 批量渲染成本、429 | 句级缓存；并发 2；提示句数；错误退避；不自动批量调 LLM 标注 |
 | 隐私/外发 | 文本/样本发往云端 | 显式提示；只用用户配置的 MiMo；日志脱敏；报告不含文本/凭据 |
 | 外部样本合规 | 上传声音克隆他人声音 | 仅用户本地上传；UI 提示「仅使用你有权使用的声音」；M1 不做公开分享 |
@@ -546,7 +552,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 纯云端依赖 | 无网络/额度耗尽不可用 | 行状态 failed 明确报错；保留原文与参数，恢复后可批量重跑；不做本地降级（用户已选纯云端） |
 | 契约摘要变化 | 发布校验/测试可能失败 | S-09 统一更新；`--check` 必须 exit 0；`CONTRACT_VERSION` 不升 |
 | 与阅读器缓存混淆 | 误清理/误用缓存 | 独立 `cache/studio/` 命名空间与独立 CacheManager 实例；不触碰 `cache/` 根 |
-| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，含听测回填 §18.4）**：① voiceclone 默认已确认（5/5 vs 2/5）；② atempo 已改码（听感偏好指令但指令不稳，保留 atempo 默认）；③ preserved 默认；UI 上限建议 ±2 待确认（当前 ±6）；④ 行上限 200 + 建议≤100，批量串行；⑤ 留 M2；情绪/标签听测不达标，M2 改进。 |
+| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，含听测回填 §18.4 与 §20 改码）**：① voiceclone 默认已确认（5/5 vs 2/5）；② 语速双模式已实现（`atempo` 默认 + `instruction` 可选，voicedesign 回退 atempo）；③ preserved 默认、UI 半音缩至 ±2 已改码；④ 行上限 200 + 建议≤100，批量串行；⑤ 留 M2；情绪/标签听测不达标，M2 改进。 |
 
 ## 15. 参考
 
@@ -575,14 +581,14 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 |---|---|
 | 迁移 | `src/storage/migrations.py`：`CURRENT_VERSION=12`，`_V12_TABLES` 建 `studio_projects/roles/lines/takes/exports`（含索引）；v11→v12 幂等升级；旧库 `>12` 仍按原规则拒绝 |
 | 新包 | `src/studio/`：`params.py`、`splitter.py`、`store.py`、`tts_client.py`、`pitch_shift.py`、`renderer.py`、`exporter.py`、`service.py`、`errors.py`；`pyproject.toml` 包清单加 `studio*` |
-| 参数模型 | `StudioLineParams`（`studio/params.py`，同时是契约 DTO 来源）；默认值不落存储、不进指纹；边界：pitch −12..+12（UI ±6、步长 0.25）、rate 0.5–2.0、volume −12..+6 dB、pause 0–3000 ms、tags ≤3×16 字、inlineTags ≤20×24 字、行文本 ≤200 字、项目文本 ≤200,000 字符 |
+| 参数模型 | `StudioLineParams`（`studio/params.py`，同时是契约 DTO 来源）；默认值不落存储、不进指纹；边界：pitch −12..+12（M1 UI ±6、步长 0.25；2026-12-30 起 UI ±2，见 §20）、rate 0.5–2.0、volume −12..+6 dB、pause 0–3000 ms、tags ≤3×16 字、inlineTags ≤20×24 字、行文本 ≤200 字、项目文本 ≤200,000 字符；2026-12-30 增补 `rateMode`（默认 `atempo`） |
 | 缓存指纹 | 实现取「实际发送内容」口径：M1 为 `{studioRev, postRev, model, user, assistant, pitchSt, volumeDb[, sampleHash][, rate]}`；**2026-12-30 起（§19）** `rate` 对所有模式入指纹（本地 atempo）：`{studioRev, postRev, model, user, assistant, pitchSt, rate, volumeDb[, sampleHash]}`（`build_cache_fingerprint`）；`user`=voicedesign 描述或表演指令（不含语速），`assistant` 含 `(标签)` 前缀与行内标签；路径/base64 不入指纹（voiceclone 用 sampleHash）。缓存独立 `cache/studio/`（`CacheManager(file_ext="wav")`） |
 | MiMo 接入 | `MiMoStudioClient`：preset/voicedesign/voiceclone 三种 payload（`build_payload`）；voiceclone 样本 `data:audio/{wav,mpeg};base64,…`（≤10MB base64）；`optimize_text_preview=false`；仅 429/5xx/超时/连接重试（1s/2s/4s）；4xx 立即失败；key 每次从设置读取、不进日志/请求体 |
 | 音色模式 | 角色面板与 `POST /roles` 在 M1 只开放 preset / voicedesign（voiceclone 请求返回 400「M2 提供」）；**渲染器已完整支持 voiceclone**（sample_hash 校验、data URI，测试覆盖），待 M2 样本流程接入；voicedesign 模式不发送强度/指导（指纹也不变），检查器置灰并提示；**语速自 2026-12-30 起对所有模式走本地 atempo（检查器不再禁用 rate）** |
 | 半音偏移 | 本地 ffmpeg rubberband：`pitch=2^(st/12):tempo=1:formant=preserved:pitchq=quality` + 音量 `volume=dB`；M1 `pitchSt=0 && volumeDb=0` 跳过后处理；**2026-12-30 起** 追加语速 `atempo=<rate>`（顺序 volume → rubberband → atempo；三者全默认时跳过后处理），失败显式报错并置 `failed`（保留旧 `audio_key`）；测试断言时长漂移 ≤20 ms、+2/−4 半音 F0 比 5% 内、atempo 时长比 ±3%（缺 ffmpeg/rubberband 时跳过集成用例） |
 | 切句 | 复用 `extract_spans(min_quote_len=1,min_span_len=1)`；引号/标点残片不单独成行且去掉对话外层引号；>200 字先软标点后硬切；坐标相对规范化全文；`plan_split` 复用来保留锁定行（未匹配的锁定行移到末尾） |
 | 规则分角 | 旁白行默认绑「旁白」；对白未分配（NULL）渲染时回退旁白音色；新建/改名角色或重新切句时按「最近提到的角色名/别名」绑定未分配且未锁定的对白行，已生成行标 `stale`；LLM 标注留 M2 |
-| API / 契约 | `/api/studio/*` 22 个路由（含 3 个二进制端点：行音频、take 音频、导出下载）；`contracts/models_studio.py` + `studio` 契约组；**CONTRACT_VERSION 保持 1**；产物重生成后 `version=1 digest=21dee498242a748f`；`tests/test_contracts.py::ROUTE_EXEMPTIONS` 加 3 个二进制路由；`registry._endpoint_modules` 与 app include 已接 studio |
+| API / 契约 | `/api/studio/*` 22 个路由（含 3 个二进制端点：行音频、take 音频、导出下载）；`contracts/models_studio.py` + `studio` 契约组；**CONTRACT_VERSION 保持 1**；产物重生成后 M1 时 `version=1 digest=21dee498242a748f`（2026-12-30 增补 `rateMode` 后为 `7914266208645332`，见 §20）；`tests/test_contracts.py::ROUTE_EXEMPTIONS` 加 3 个二进制路由；`registry._endpoint_modules` 与 app include 已接 studio |
 | 前端 | 导航新增「配音」（`#/studio`）；`StudioPage`（项目列表/新建/编辑器）+ `StudioRolesPanel` + `StudioLineList` + `StudioInspector` + `stores/studio.ts`（400ms 防抖保存、乐观 stale、批量轮询、导出）+ `api/studio.ts`、`apiPatch`；试听用 `withToken` + `new Audio`；检查器按角色模式置灰/限幅；试听/重生成/导出前强制 flush 未保存参数 |
 | 批量渲染 | 单进程内存任务表（OrderedDict，上限 20）+ 每任务一个 daemon 线程**串行**渲染（设计写并发 2；M1 实装 1，避免触发 429）；跳过锁定行；前端轮询 `GET /studio/jobs/{id}`；任务不持久化（重启后按行状态重跑） |
 | 导出 | 目标格式 24 kHz mono s16le WAV；行音频格式不符先经 ffmpeg 规整；静音按毫秒采样写入；MP3 复用 `audio_converter.wav_to_mp3`；文件在 `studio/exports/<pid>/<eid>.<ext>`，DB 存相对路径；`export_file` 以 commonpath 校验防穿越 |
@@ -600,7 +606,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 项 | 命令 | 结果 |
 |---|---|---|
 | Python 全量 | `.venv\Scripts\python.exe -m pytest -q` | **771 passed, 1 skipped**（exit 0；基线 657 passed/1 skipped，新增 114 条） |
-| 契约产物一致 | `.venv\Scripts\python.exe scripts\gen_web_contract.py --check` | exit 0，`version=1 digest=21dee498242a748f` |
+| 契约产物一致 | `.venv\Scripts\python.exe scripts\gen_web_contract.py --check` | exit 0，`version=1 digest=21dee498242a748f`（M1 时值；现 digest 见 §20） |
 | 前端单测 | `npm --prefix web run test` | 29 文件 / **199 条通过**（基线 153 条，新增 46 条） |
 | 前端类型检查 | `npm --prefix web run typecheck` | exit 0（`vue-tsc -b`） |
 | 前端生产构建 | `npm --prefix web run build` | exit 0（2758 模块，约 4 s） |
@@ -637,10 +643,10 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 
 - 音色：**确认默认流程「voicedesign 选样 → voiceclone」**；听测同一性 voiceclone 5/5、voicedesign 2/5（用户：5 次都不一样）。M2 实现样本流程。
 - 情绪/行内标签：**听测不达标**——5 情绪可分辨仅 1/5（基本都像平静；稳定性 3–4、轻微音色漂移）；标签文字泄漏 0/15（达标）但可听效果均值 2.0（叹气1/轻笑3/苦笑2/语速加快3/沉默片刻1）。现实现只作弱提示、不宣称强情绪控制；M2 重做/复测（更强提示、情绪化样本文本、精简弱标签、必要时 ASR 检查）。
-- 语速：**保留本地 atempo 默认**（已改码，§19；时长精确；听测自然度 3–4/5 可接受）。听测更偏好指令自然度（4/5、5/5），但指令时长误差大且出现吞字/读错（`p4_instr_1_25_r3.wav`）→ 记为可选「自然优先」模式候选（M2 评估，不改变当前默认）。
-- 半音：formant preserved/shifted 听测无偏好（both_bad），保持 `preserved` 默认；±2 自然度 2–3/5、±4 1–2/5，±4 不可接受（用户：4 档开始就不可接受）→ 自然度目标 ≥4/5 未达标。当前 UI 仍 ±6 + >±4 提示，**建议缩至 ±2**（听测页 `shrink` 选项文案为缩小到 ±4，与 `accept_pm4=no` 冲突，待确认后改码）。
+- 语速：**双模式（已改码，§19/§20）**——`rateMode=atempo` 默认（本地后处理，时长精确，听测自然度 3–4/5）；`rateMode=instruction` 可选（MiMo 指令，听测自然度 4/5、5/5，但时长误差大且 `p4_instr_1_25_r3.wav` 存在吞字/读错；voicedesign 无法发指令 → 自动回退 atempo）。
+- 半音：formant preserved/shifted 听测无偏好（both_bad），保持 `preserved` 默认；±2 自然度 2–3/5、±4 1–2/5，±4 不可接受（用户：4 档开始就不可接受）→ 自然度目标 ≥4/5 未达标。**UI 半音范围已按用户确认缩至 ±2 并改码（§20）**；服务端仍允许 ±12；检查器提示 ±4 起不可接受。
 - 其余：行硬上限 200 字 + UI 建议 ≤100 字；批量 M1 串行保留（2 并发可接受）。
-- 待办：确认半音 UI 范围（±2 / ±4 / 维持 ±6）；换合格模型复跑 P6-03 四组；M2：voiceclone 样本流程、情绪/标签改进与复测、自然优先语速可选、LLM 标注等。
+- 待办：换合格模型复跑 P6-03 四组；M2：voiceclone 样本流程、情绪/标签改进与复测、LLM 标注等。
 
 ### 18.4 听测回填（2026-12-30，原始 `docs/reports/studio/listening_scores.json`）
 
@@ -648,9 +654,11 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 - **P2** 情绪（可辨识/稳定）：平静 4/4、悲伤 1/4、愤怒 2/3、温柔 3/4、耳语 3/3；可明确分辨 **1/5**；音色漂移 slight；备注「基本上听起来都是平静的情绪」。
 - **P3** 标签（可听效果/文字是否念出）：叹气 1/no、轻笑 3/no、苦笑 2/no、语速加快 3/no、沉默片刻 1/no；文字泄漏 **0/15**。
 - **P4** 语速自然度（指令/atempo）：0.8 → **4/3**（偏好指令）；1.25 → **5/4**（偏好指令）；备注「p4_instr_1_25_r3.wav有问题，吞字和读错字」。
-- **P5** 半音自然度（preserved/shifted）：−4 3/3、−2 3/3、+2 2/2、+4 2/1；formant 偏好 **both_bad**；±4 可接受？**no**；UI ±6 选择 **shrink**；备注「4档开始就感觉不可接受了」。
+- **P5** 半音自然度（preserved/shifted）：−4 3/3、−2 3/3、+2 2/2、+4 2/1；formant 偏好 **both_bad**；±4 可接受？**no**；UI ±6 选择 **shrink**；备注「4档开始就感觉不可接受了」。（用户随后确认 UI 缩至 ±2，已改码 §20。）
 
 ## 19. P0 后代码变更：rate 改为本地 atempo（2026-12-30）
+
+> 后续（同日听测回填后）：用户选择语速双模式并把半音 UI 缩至 ±2，见 §20（本节保留 atempo 第一步的历史记录）。
 
 依据：P0 ④ 实测（§18.1 / `docs/reports/studio/P0_MIMO_POC.md` §5）——MiMo 语速指令不稳定且率偏差大，本地 `atempo` 误差 ≤0.11%。
 
@@ -672,7 +680,35 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 前端单测 | `npm --prefix web run test` | 29 文件 / **199 条通过**（修改 voicedesign 断言，未增条数） |
 | 前端类型检查 | `npm --prefix web run typecheck` | exit 0 |
 | 前端生产构建 | `npm --prefix web run build` | exit 0 |
-| 契约 | `scripts\gen_web_contract.py --check` | exit 0，`version=1 digest=21dee498242a748f`（`StudioLineParams` 字段/边界未变，产物未重生成） |
+| 契约 | `scripts\gen_web_contract.py --check` | exit 0，`version=1 digest=21dee498242a748f`（§19 当时值；`StudioLineParams` 字段/边界未变；2026-12-30 增补 `rateMode` 后为 `7914266208645332`，见 §20） |
 | P0 数据复现 | `scripts/studio/poc_mimo_tts.py` | `real=0 cached=81 failed=0`（P4 实验请求仍命中旧缓存，证明脚本已固定旧版语速指令） |
 
 **兼容性**：行参数与 DB 无需迁移；rate=1 的既有缓存条目仍命中；rate≠1 的旧指令缓存不再命中（首次重渲染生成新 take 并保留旧 take 供回退）。
+
+## 20. 听测后代码变更：半音 UI ±2 与语速双模式（2026-12-30）
+
+依据：用户 2026-12-30 听测回填（§18.4 / `docs/reports/studio/listening_scores.json`）与确认：
+- 半音 UI 范围缩至 ±2（听测：±4 起不可接受；服务端范围仍 ±12，步长 0.25）；
+- 语速做双模式：`rateMode=atempo`（默认，本地后处理，时长精确）与 `rateMode=instruction`（MiMo 指令，听感更自然但时长有偏差）；voicedesign 无法发指令 → 自动按 atempo。
+
+| 文件 | 变更 |
+|---|---|
+| `src/studio/params.py` | 新增 `RATE_MODES` / `RateMode = Literal["atempo","instruction"]`；`StudioLineParams.rateMode` 默认 `atempo`；`normalize_params` 透传；新增 `effective_rate_mode(voice_mode, params)`（voicedesign→atempo）；`build_style_instruction` 仅在 instruction 且 rate≠1 时写「语速比平时快/慢 N%」；`build_cache_fingerprint` 在 rate≠1 时附生效 `rateMode`（voicedesign 回退 atempo → 与 atempo 指纹相同；rate=1 两模式指纹相同） |
+| `src/studio/renderer.py` | `atempo_rate = params.rate if effective_rate_mode(mode, params) == "atempo" else 1.0`；instruction 模式不跑 atempo（语速由指令控制） |
+| 契约（`src/server/contracts/models_studio.py` 复用参数模型） | `StudioLineParams` 新增可选字段 `rateMode`（`"atempo"` \| `"instruction"`，默认 `atempo`）；**只增字段，CONTRACT_VERSION 保持 1**；重生成 `docs/contracts/schema/contract.v1.json` 与 `web/src/api/contract.gen.ts`，新 `schemaDigest=7914266208645332` |
+| `web/src/app/studioParams.ts` | `StudioRateMode`、`FullStudioParams.rateMode`（默认 `atempo`）、`STUDIO_RATE_MODE_OPTIONS`；`STUDIO_PITCH_UI_MIN/MAX = -2/2` |
+| `web/src/components/studio/StudioInspector.vue` | 新增 `#rate-mode` 下拉与模式说明；voicedesign 选 instruction 时提示「无法发送指令，实际按 atempo」；半音提示改为「UI 限制 ±2（±4 起不可接受）」；take 摘要显示 `语速 x（atempo/指令）` |
+| 测试 | `tests/test_studio_params.py`（rateMode 校验/存储/指令文本/指纹：instruction vs atempo、rate=1 等价、voicedesign 回退同指纹；新增 2 条 + 参数化非法值 1 条）；`tests/test_studio_renderer.py`（instruction 模式 user 含语速且不跑 atempo 时长仍 200ms；voicedesign instruction 回退 atempo 命中缓存不重调；新增 1 条）；`tests/test_studio_api.py`（默认 params 含 rateMode=atempo）；前端 `studioParams.test.ts`/`StudioInspector.test.ts`（fullParams rateMode、±2 裁剪、rateMode 选择与 voicedesign 回退提示；新增 2 条） |
+
+**验证（2026-12-30）**：
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| Studio/契约定向 | `pytest tests/test_studio_params.py tests/test_studio_renderer.py tests/test_studio_api.py tests/test_studio_pitch_shift.py tests/test_studio_service.py tests/test_contracts.py -q` | **104 passed** |
+| Python 全量 | `.venv\Scripts\python.exe -m pytest -q` | **778 passed, 1 skipped**，exit 0（264.07s） |
+| 契约 | `scripts\gen_web_contract.py` / `--check` | exit 0，`version=1 digest=7914266208645332` |
+| 前端单测 | `npm --prefix web run test` | 29 文件 / **201 条通过**（新增 2 条） |
+| 前端类型检查 / 构建 | `npm --prefix web run typecheck` / `build` | exit 0 / exit 0 |
+| P0 数据复现 | `scripts/studio/poc_mimo_tts.py` | `real=0 cached=81 failed=0`（rate=1 参数不受 rateMode 影响，实验缓存键不变） |
+
+**兼容性**：新增字段有默认值，既有行/请求无需迁移（缺省 `atempo`）；rate=1 的行缓存键不变（旧缓存仍命中）；rate≠1 的行指纹新增 `rateMode` 字段（旧缓存不再命中，首次重渲染生成新 take 并保留旧 take；无同键异义）；voicedesign 的 instruction 与 atempo 共享同一新键。

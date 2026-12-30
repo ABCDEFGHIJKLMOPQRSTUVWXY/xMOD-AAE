@@ -2771,6 +2771,15 @@
           "title": "Rate",
           "type": "number"
         },
+        "rateMode": {
+          "default": "atempo",
+          "enum": [
+            "atempo",
+            "instruction"
+          ],
+          "title": "Ratemode",
+          "type": "string"
+        },
         "volumeDb": {
           "default": 0.0,
           "maximum": 6.0,

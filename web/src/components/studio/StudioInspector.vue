@@ -15,6 +15,7 @@ import {
   STUDIO_PITCH_UI_MAX,
   STUDIO_PITCH_UI_MIN,
   STUDIO_RATE_MAX,
+  STUDIO_RATE_MODE_OPTIONS,
   STUDIO_RATE_MIN,
   STUDIO_VOLUME_MAX,
   STUDIO_VOLUME_MIN,
@@ -24,7 +25,7 @@ import {
   removeInlineTag,
   toggleEmotionTag,
 } from '../../app/studioParams'
-import type { FullStudioParams } from '../../app/studioParams'
+import type { FullStudioParams, StudioRateMode } from '../../app/studioParams'
 
 const props = defineProps<{
   line: StudioLine
@@ -131,6 +132,12 @@ function onRateChange(event: Event): void {
   emitParams({ ...draft.value, rate: value })
 }
 
+function onRateModeChange(event: Event): void {
+  const raw = (event.target as HTMLSelectElement).value
+  const rateMode: StudioRateMode = raw === 'instruction' ? 'instruction' : 'atempo'
+  emitParams({ ...draft.value, rateMode })
+}
+
 function onVolumeChange(event: Event): void {
   const value = clampNumber(
     Number((event.target as HTMLInputElement).value),
@@ -172,7 +179,10 @@ function takeSummary(take: StudioTake): string {
   const params = fullParams(take.params)
   const bits: string[] = []
   if (params.pitchSt) bits.push(`音高 ${params.pitchSt > 0 ? '+' : ''}${params.pitchSt.toFixed(2)}st`)
-  if (params.rate !== 1) bits.push(`语速 ${params.rate}`)
+  if (params.rate !== 1) {
+    const modeLabel = params.rateMode === 'instruction' ? '指令' : 'atempo'
+    bits.push(`语速 ${params.rate}（${modeLabel}）`)
+  }
   if (params.emotion.tags.length) bits.push(params.emotion.tags.join('/'))
   return bits.length ? bits.join(' · ') : '默认参数'
 }
@@ -277,8 +287,8 @@ function takeSummary(take: StudioTake): string {
         />
         <span class="value">半音（整句移调，保持时长）</span>
       </label>
-      <p v-if="Math.abs(draft.pitchSt) > 4" class="hint warn">
-        超过 ±4 半音可能明显失真，建议回到 ±4 以内。
+      <p class="hint">
+        UI 限制 ±2（P0 听测：±4 起不可接受；±2 也可能有轻微失真）。
       </p>
       <label class="field inline">
         <span>语速</span>
@@ -294,6 +304,23 @@ function takeSummary(take: StudioTake): string {
         />
         <span class="value">倍率（1.0 不变）</span>
       </label>
+      <label class="field inline">
+        <span>语速实现</span>
+        <select id="rate-mode" :value="draft.rateMode" :disabled="busy" @change="onRateModeChange">
+          <option v-for="item in STUDIO_RATE_MODE_OPTIONS" :key="item.value" :value="item.value">
+            {{ item.label }}
+          </option>
+        </select>
+      </label>
+      <p v-if="draft.rateMode === 'instruction' && voicedesignMode" class="hint warn">
+        voicedesign 模式无法发送指令，语速实际按本地 atempo 处理。
+      </p>
+      <p v-else-if="draft.rateMode === 'instruction'" class="hint">
+        MiMo 指令：听感更自然（听测 4–5/5），但时长误差大且可能吞字/读错（P0 实测 0.8 档偏慢约 31%）。
+      </p>
+      <p v-else class="hint">
+        本地 atempo：时长精确（误差 ≤0.11%，听测自然度 3–4/5）。
+      </p>
       <label class="field inline">
         <span>音量</span>
         <input

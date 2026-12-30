@@ -23,6 +23,7 @@ from studio.params import (
     build_assistant_text,
     build_cache_fingerprint,
     build_user_content,
+    effective_rate_mode,
     mimo_model_for,
     params_from_storage,
     params_to_storage,
@@ -204,7 +205,17 @@ class StudioRenderer:
             with open(raw_tmp, "wb") as handle:
                 handle.write(wav_bytes)
             try:
-                if build_audio_filter(params.pitchSt, params.volumeDb, params.rate) is None:
+                atempo_rate = (
+                    params.rate
+                    if effective_rate_mode(mode, params) == "atempo"
+                    else 1.0
+                )
+                if (
+                    build_audio_filter(
+                        params.pitchSt, params.volumeDb, atempo_rate
+                    )
+                    is None
+                ):
                     os.replace(raw_tmp, final_path)
                 else:
                     apply_post_processing(
@@ -212,7 +223,7 @@ class StudioRenderer:
                         out_tmp,
                         pitch_st=params.pitchSt,
                         volume_db=params.volumeDb,
-                        rate=params.rate,
+                        rate=atempo_rate,
                         ffmpeg_path=self._ffmpeg(),
                     )
                     os.replace(out_tmp, final_path)

@@ -45,6 +45,7 @@ def test_default_params_expand_and_store_empty():
         "emotion": {"tags": [], "intensity": 1.0, "text": ""},
         "pitchSt": 0.0,
         "rate": 1.0,
+        "rateMode": "atempo",
         "volumeDb": 0.0,
         "pauseBeforeMs": 0,
         "pauseAfterMs": 0,
@@ -53,6 +54,14 @@ def test_default_params_expand_and_store_empty():
     restored = params_from_storage("{}")
     assert restored == StudioLineParams()
     assert params_from_storage("") == StudioLineParams()
+
+
+def test_rate_mode_default_omitted_and_instruction_stored():
+    assert "rateMode" not in params_to_storage(StudioLineParams())
+    params = normalize_params({"rate": 0.8, "rateMode": "instruction"})
+    assert params_to_storage(params) == {"rate": 0.8, "rateMode": "instruction"}
+    assert params_to_api(params)["rateMode"] == "instruction"
+    assert params_from_storage(params_to_storage(params)).rateMode == "instruction"
 
 
 def test_only_non_default_fields_are_stored_and_round_trip():
@@ -100,6 +109,7 @@ def test_inline_tags_are_sorted_by_position():
         {"pitchSt": -13},
         {"rate": 0.49},
         {"rate": 2.01},
+        {"rateMode": "unknown"},
         {"volumeDb": 6.1},
         {"volumeDb": -12.1},
         {"pauseBeforeMs": 3001},
@@ -160,8 +170,23 @@ def test_style_instruction_covers_tags_guide_intensity_but_not_rate():
         normalize_params({"rate": 0.8, "emotion": {"tags": ["平静"]}})
     )
     assert slow == "用平静的语气说话。"
-    # 只改语速不产生 MiMo 指令（由本地 atempo 后处理实现）
+    # atempo 模式（默认）下只改语速不产生 MiMo 指令（由本地后处理实现）
     assert build_style_instruction(normalize_params({"rate": 0.8})) == ""
+    # instruction 模式把语速写回 MiMo 指令
+    fast = build_style_instruction(
+        normalize_params({"rate": 1.25, "rateMode": "instruction"})
+    )
+    assert fast == "用自然的语气说话，语速比平时快25%。"
+    slow_tagged = build_style_instruction(
+        normalize_params(
+            {"rate": 0.8, "rateMode": "instruction", "emotion": {"tags": ["平静"]}}
+        )
+    )
+    assert slow_tagged == "用平静的语气说话，语速比平时慢20%。"
+    # rate=1.0 时 instruction 模式不产生多余指令
+    assert build_style_instruction(
+        normalize_params({"rate": 1.0, "rateMode": "instruction"})
+    ) == ""
 
 
 def test_style_tags_and_assistant_text():
@@ -223,6 +248,41 @@ def test_fingerprint_stable_and_sensitive_to_effective_fields():
         role, changed_rate, build_assistant_text("你好。", changed_rate)
     )
     assert fp_rate != fp1 and fp_rate["rate"] == 0.8
+    assert fp_rate["rateMode"] == "atempo"
+    assert "语速" not in fp_rate["user"]
+
+    instruction = normalize_params(
+        {
+            "emotion": {"tags": ["悲伤"]},
+            "pitchSt": 2.0,
+            "rate": 0.8,
+            "rateMode": "instruction",
+        }
+    )
+    fp_instruction = build_cache_fingerprint(
+        role, instruction, build_assistant_text("你好。", instruction)
+    )
+    assert fp_instruction != fp_rate
+    assert fp_instruction["rateMode"] == "instruction"
+    assert "语速比平时慢20%" in fp_instruction["user"]
+
+
+def test_rate_mode_only_matters_when_rate_is_not_default():
+    role = _role()
+    atempo = normalize_params({"rate": 1.0, "rateMode": "atempo"})
+    instruction = normalize_params({"rate": 1.0, "rateMode": "instruction"})
+    assert build_cache_fingerprint(
+        role, atempo, build_assistant_text("你好。", atempo)
+    ) == build_cache_fingerprint(
+        role, instruction, build_assistant_text("你好。", instruction)
+    )
+    slow_atempo = normalize_params({"rate": 0.8, "rateMode": "atempo"})
+    slow_instr = normalize_params({"rate": 0.8, "rateMode": "instruction"})
+    assert build_cache_fingerprint(
+        role, slow_atempo, build_assistant_text("你好。", slow_atempo)
+    ) != build_cache_fingerprint(
+        role, slow_instr, build_assistant_text("你好。", slow_instr)
+    )
 
 
 def test_fingerprint_uses_sample_hash_for_voiceclone():
@@ -249,11 +309,20 @@ def test_voicedesign_fingerprint_ignores_instruction_only_params():
     assert build_cache_fingerprint(
         role, varied, build_assistant_text("你好。", varied)
     ) == fp_base
-    # 语速改由本地 atempo 后处理，对所有模式（含 voicedesign）生效 → 指纹变化
+    # 语速经本地 atempo 对 voicedesign 生效 → 指纹变化
     slower = normalize_params({"rate": 0.7})
-    assert build_cache_fingerprint(
+    fp_slower = build_cache_fingerprint(
         role, slower, build_assistant_text("你好。", slower)
-    ) != fp_base
+    )
+    assert fp_slower != fp_base
+    # voicedesign 无法发送语速指令：instruction 模式实际按 atempo → 指纹与 atempo 相同
+    slower_instruction = normalize_params({"rate": 0.7, "rateMode": "instruction"})
+    fp_fallback = build_cache_fingerprint(
+        role, slower_instruction, build_assistant_text("你好。", slower_instruction)
+    )
+    assert fp_fallback == fp_slower
+    assert fp_fallback["rateMode"] == "atempo"
+    assert fp_fallback["user"] == "清亮的年轻女声"
     # 标签会进入 assistant 前缀 → 指纹变化
     tagged = normalize_params({"emotion": {"tags": ["悲伤"]}})
     assert build_cache_fingerprint(

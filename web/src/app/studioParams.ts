@@ -3,10 +3,13 @@
 // - 边界常量与检查器控件保持一致（提交前裁剪/校验，服务端仍做最终校验）。
 import type { StudioInlineTag, StudioLine, StudioLineParams } from '../api/types'
 
+export type StudioRateMode = 'atempo' | 'instruction'
+
 export interface FullStudioParams {
   emotion: { tags: string[]; intensity: number; text: string }
   pitchSt: number
   rate: number
+  rateMode: StudioRateMode
   volumeDb: number
   pauseBeforeMs: number
   pauseAfterMs: number
@@ -14,8 +17,9 @@ export interface FullStudioParams {
 }
 
 export const STUDIO_TAG_MAX = 3
-export const STUDIO_PITCH_UI_MIN = -6
-export const STUDIO_PITCH_UI_MAX = 6
+// P0 听测（2026-12-30）：±4 起不可接受，UI 范围缩至 ±2；服务端仍允许 ±12。
+export const STUDIO_PITCH_UI_MIN = -2
+export const STUDIO_PITCH_UI_MAX = 2
 export const STUDIO_PITCH_STEP = 0.25
 export const STUDIO_RATE_MIN = 0.5
 export const STUDIO_RATE_MAX = 2
@@ -23,6 +27,11 @@ export const STUDIO_VOLUME_MIN = -12
 export const STUDIO_VOLUME_MAX = 6
 export const STUDIO_PAUSE_MAX_MS = 3000
 export const STUDIO_INLINE_TAG_MAX = 20
+
+export const STUDIO_RATE_MODE_OPTIONS: Array<{ value: StudioRateMode; label: string }> = [
+  { value: 'atempo', label: '本地 atempo（时长精确，默认）' },
+  { value: 'instruction', label: 'MiMo 指令（更自然，时长有误差）' },
+]
 
 export const PRESET_VOICES: Array<{ id: string; label: string }> = [
   { id: '冰糖', label: '冰糖（中文女声）' },
@@ -55,6 +64,7 @@ export function fullParams(params?: StudioLineParams | null): FullStudioParams {
     },
     pitchSt: params?.pitchSt ?? 0,
     rate: params?.rate ?? 1,
+    rateMode: params?.rateMode ?? 'atempo',
     volumeDb: params?.volumeDb ?? 0,
     pauseBeforeMs: params?.pauseBeforeMs ?? 0,
     pauseAfterMs: params?.pauseAfterMs ?? 0,

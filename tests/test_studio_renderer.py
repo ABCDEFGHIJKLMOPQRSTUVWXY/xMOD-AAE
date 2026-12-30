@@ -216,6 +216,32 @@ def test_voicedesign_role_uses_description_and_ignores_instruction_only_params(e
     assert tts.calls[-1]["assistant"] == "(悲伤)你好。"
 
 
+def test_instruction_rate_mode_uses_prompt_and_skips_atempo(env):
+    service, _store, tts = env
+    project = _project(service, "你好。")
+    line_id = project["lines"][0]["id"]
+    base = service.render_line(line_id)
+    assert base["durationMs"] == 200
+
+    service.patch_line(
+        line_id, {"params": {"rate": 0.8, "rateMode": "instruction"}}
+    )
+    rendered = service.render_line(line_id)
+    assert rendered["status"] == "ok"
+    assert tts.call_count == 2
+    assert tts.calls[-1]["user"] == "用自然的语气说话，语速比平时慢20%。"
+    # 指令模式不跑 atempo：原始 200ms WAV 原样落盘
+    assert rendered["durationMs"] == 200
+    assert rendered["audioKey"] != base["audioKey"]
+
+    # 切回 atempo 是不同指纹（重新调用），但需 ffmpeg，这里只断言参数变更被记录
+    changed = service.patch_line(
+        line_id, {"params": {"rate": 0.8, "rateMode": "atempo"}}
+    )
+    assert changed["status"] == "stale"
+    assert changed["params"]["rateMode"] == "atempo"
+
+
 @requires_ffmpeg
 def test_voicedesign_rate_change_is_post_processed(env):
     service, _store, tts = env
@@ -237,6 +263,17 @@ def test_voicedesign_rate_change_is_post_processed(env):
     assert tts.calls[-1]["user"] == "清亮活泼的女声"  # 语速不进指令
     assert slower["audioKey"] != first["audioKey"]
     assert slower["durationMs"] == pytest.approx(250, abs=20)
+
+    # voicedesign 无法发送语速指令：切到 instruction 仍按 atempo 处理，
+    # 生效指纹与 atempo 相同 → 命中上一条缓存，不重新调用
+    service.patch_line(
+        line_id, {"params": {"rate": 0.8, "rateMode": "instruction"}}
+    )
+    fallback = service.render_line(line_id)
+    assert tts.call_count == 2
+    assert fallback["audioKey"] == slower["audioKey"]
+    assert fallback["durationMs"] == pytest.approx(250, abs=20)
+    assert tts.calls[-1]["user"] == "清亮活泼的女声"
 
 
 def test_voiceclone_role_sends_sample_data_uri(env):

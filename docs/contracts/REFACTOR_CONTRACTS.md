@@ -364,3 +364,8 @@ P3-05 的目标草案。
 保持 1，未改任何既有端点/事件载荷；契约产物重新生成后
 `schemaDigest=21dee498242a748f`（`/api/contract` 与 TS 头部同值）。
 `contracts/registry.py::_endpoint_modules` 已纳入 `studio` 端点模块。
+
+**2026-12-30 增补（P0 听测后）**：句级参数新增可选字段 `rateMode`
+（`"atempo"` 默认 | `"instruction"`，`StudioLineParams` 复用为契约 DTO）；属于
+**只增字段**（缺省仍为 `atempo`，旧客户端请求不变），`CONTRACT_VERSION` 保持 1；
+契约产物已重新生成，`schemaDigest=7914266208645332`。

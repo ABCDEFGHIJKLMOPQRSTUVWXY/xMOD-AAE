@@ -45,6 +45,7 @@ function line(overrides: Partial<StudioLine> = {}): StudioLine {
       emotion: { tags: [], intensity: 1, text: '' },
       pitchSt: 0,
       rate: 1,
+      rateMode: 'atempo',
       volumeDb: 0,
       pauseBeforeMs: 0,
       pauseAfterMs: 0,
@@ -124,9 +125,9 @@ describe('StudioInspector', () => {
     await wrapper.get('#pitch-st').setValue('2')
     expect(lastParams(wrapper).pitchSt).toBe(2)
     await wrapper.get('#pitch-st').setValue('99')
-    expect(lastParams(wrapper).pitchSt).toBe(6)
+    expect(lastParams(wrapper).pitchSt).toBe(2)
     await wrapper.get('#pitch-st').setValue('-99')
-    expect(lastParams(wrapper).pitchSt).toBe(-6)
+    expect(lastParams(wrapper).pitchSt).toBe(-2)
 
     await wrapper.get('#rate').setValue('1.5')
     expect(lastParams(wrapper).rate).toBe(1.5)
@@ -172,6 +173,39 @@ describe('StudioInspector', () => {
     expect(wrapper.get('#pitch-st').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('音色设计模式')
     expect(wrapper.text()).toContain('语速在本地后处理生效')
+  })
+
+  it('emits rate mode selection and warns when voicedesign falls back to atempo', async () => {
+    const wrapper = mounts()
+    await wrapper.get('#rate-mode').setValue('instruction')
+    expect(lastParams(wrapper).rateMode).toBe('instruction')
+
+    const designer = role({
+      id: 'r-design',
+      name: '设计者',
+      voiceMode: 'voicedesign',
+      voiceId: '',
+      voiceDescription: '清亮女声',
+    })
+    const fallback = mounts({
+      line: {
+        roleId: 'r-design',
+        params: {
+          emotion: { tags: [], intensity: 1, text: '' },
+          pitchSt: 0,
+          rate: 0.8,
+          rateMode: 'instruction',
+          volumeDb: 0,
+          pauseBeforeMs: 0,
+          pauseAfterMs: 0,
+          inlineTags: [],
+        },
+      },
+      roles: [role(), designer],
+    })
+    expect(fallback.text()).toContain('voicedesign 模式无法发送指令')
+    await fallback.get('#rate-mode').setValue('atempo')
+    expect(lastParams(fallback).rateMode).toBe('atempo')
   })
 
   it('adds quick/custom inline tags and removes them', async () => {
