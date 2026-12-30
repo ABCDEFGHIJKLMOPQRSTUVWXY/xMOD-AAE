@@ -45,6 +45,7 @@ include = [
     "tts_engine*",
     "character_engine*",
     "analysis_pipeline*",
+    "studio*",
 ]
 
 [tool.setuptools.package-data]

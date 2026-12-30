@@ -36,6 +36,9 @@ ROUTE_EXEMPTIONS = {
     "/api/events",
     "/api/audio/books/{book_id}/chapters/{chapter_index}/chunks/{index}",
     "/api/audio/cache/{chunk_id}",
+    "/api/studio/lines/{line_id}/audio",
+    "/api/studio/takes/{take_id}/audio",
+    "/api/studio/exports/{export_id}/download",
 }
 
 

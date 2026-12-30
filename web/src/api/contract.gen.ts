@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：03d7d319d25bc801
+// 契约版本：1；schema digest：21dee498242a748f
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "03d7d319d25bc801" as const
+export const CONTRACT_SCHEMA_DIGEST = "21dee498242a748f" as const
 
 export interface AckResult {
   ok: boolean
@@ -427,6 +427,208 @@ export interface SseEventPayloads {
 
 export interface StartAnalysisBody {
   bookId: string
+}
+
+export interface StudioEmotion {
+  tags?: string[]
+  intensity?: number
+  text?: string
+}
+
+export interface StudioEmotionTagGroup {
+  label: string
+  tags: string[]
+}
+
+export interface StudioEmotionTagsResponse {
+  groups: StudioEmotionTagGroup[]
+}
+
+export interface StudioExport {
+  exportId: string
+  projectId: string
+  format: "mp3" | "wav"
+  fileName: string
+  downloadUrl: string
+  durationMs: number
+  lineCount: number
+  createdAt: string
+  timeline: StudioTimeline
+}
+
+export interface StudioExportBody {
+  format?: "mp3" | "wav"
+  autoRender?: boolean
+}
+
+export interface StudioInlineTag {
+  at: number
+  tag: string
+}
+
+export interface StudioJob {
+  jobId: string
+  projectId: string
+  status: "queued" | "running" | "done" | "part" | "failed"
+  total: number
+  done: number
+  failed: number
+  currentLineId: string
+  errors: StudioJobError[]
+  createdAt: string
+}
+
+export interface StudioJobAccepted {
+  jobId: string
+  total: number
+}
+
+export interface StudioJobError {
+  lineId: string
+  error: string
+}
+
+export interface StudioLine {
+  id: string
+  projectId: string
+  idx: number
+  kind: "narration" | "dialogue"
+  text: string
+  roleId: string | null
+  params: StudioLineParams
+  locked: boolean
+  status: "pending" | "ok" | "stale" | "failed"
+  audioKey: string
+  durationMs: number
+  error: string
+  updatedAt: string
+  audioUrl?: string | null
+}
+
+export interface StudioLineParams {
+  emotion?: StudioEmotion
+  pitchSt?: number
+  rate?: number
+  volumeDb?: number
+  pauseBeforeMs?: number
+  pauseAfterMs?: number
+  inlineTags?: StudioInlineTag[]
+}
+
+export interface StudioLinePatchBody {
+  text?: string | null
+  roleId?: string | null
+  params?: StudioLineParams | null
+  locked?: boolean | null
+}
+
+export interface StudioLineTakesResponse {
+  takes: StudioTake[]
+}
+
+export interface StudioProjectCreateBody {
+  title?: string
+  text: string
+}
+
+export interface StudioProjectDetail {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  narratorRoleId: string
+  roles: StudioRole[]
+  lines: StudioLine[]
+}
+
+export interface StudioProjectList {
+  projects: StudioProjectSummary[]
+}
+
+export interface StudioProjectPatchBody {
+  title: string
+}
+
+export interface StudioProjectSummary {
+  id: string
+  title: string
+  lineCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StudioRenderBody {
+  force?: boolean
+}
+
+export interface StudioRenderProjectBody {
+  lineIds?: string[] | null
+  staleOnly?: boolean
+  force?: boolean
+}
+
+export interface StudioRole {
+  id: string
+  projectId: string
+  name: string
+  alias: string
+  color: string
+  voiceMode: "preset" | "voicedesign" | "voiceclone"
+  driverId: string
+  voiceId: string
+  voiceDescription: string
+  locked: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StudioRoleCreateBody {
+  name: string
+  alias?: string
+  color?: string
+  voiceMode?: "preset" | "voicedesign"
+  voiceId?: string
+  voiceDescription?: string
+}
+
+export interface StudioRolePatchBody {
+  name?: string | null
+  alias?: string | null
+  color?: string | null
+  voiceMode?: "preset" | "voicedesign" | "voiceclone" | null
+  voiceId?: string | null
+  voiceDescription?: string | null
+}
+
+export interface StudioSplitBody {
+  text: string
+}
+
+export interface StudioTake {
+  id: string
+  lineId: string
+  cacheKey: string
+  params: StudioLineParams
+  selected: boolean
+  createdAt: string
+  audioUrl: string
+}
+
+export interface StudioTimeline {
+  projectId: string
+  durationMs: number
+  lines: StudioTimelineLine[]
+}
+
+export interface StudioTimelineLine {
+  lineId: string
+  idx: number
+  roleId: string | null
+  roleName: string
+  kind: string
+  text: string
+  startMs: number
+  endMs: number
 }
 
 export interface TakeoverBody {

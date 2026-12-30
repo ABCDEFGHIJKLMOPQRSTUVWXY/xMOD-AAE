@@ -41,6 +41,7 @@ class AppDeps:
         self.analysis_service: AnalysisService | None = None
         self.analysis_repo: AnalysisRepository | None = None
         self.playback: "PlaybackSession | None" = None
+        self.studio_service: "StudioService | None" = None
 
 
 _deps = AppDeps()
@@ -157,6 +158,7 @@ def shutdown_deps() -> None:
             pass
     _deps.analysis_repo = None
     _deps.store = None
+    _deps.studio_service = None
 
 
 def get_character_voice_service():
@@ -195,6 +197,22 @@ def get_book_service():
     )
 
 
+def get_studio_service():
+    """Studio 域服务单例（M1）：端点与测试共用一个实例。"""
+    from config import get_app_data_dir
+    from studio.service import StudioService
+    from studio.store import StudioStore
+
+    deps = get_deps()
+    if deps.studio_service is None:
+        deps.studio_service = StudioService(
+            StudioStore(deps.store.db_path),
+            data_dir=get_app_data_dir(),
+            get_setting=deps.store.get_setting,
+        )
+    return deps.studio_service
+
+
 def _books_dir() -> str:
     from config import get_books_dir
 
@@ -226,4 +244,5 @@ def reset_deps() -> None:
             _deps.store.close()
         except Exception:
             pass
+    _deps.studio_service = None
     _deps = AppDeps()

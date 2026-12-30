@@ -329,7 +329,8 @@ src/server/contracts/*.py  ──contract_schema()──▶ docs/contracts/schem
 - `contracts/events.py`：`SseEventPayloads` 的字段即事件名，`EVENT_MODELS` 由其派生；
   生成到 TS 后是 `EventPayloadMap`/`EventName`，前端 `openEventStream` 按事件名绑定
   data 类型。
-- `contracts/document.py`：根文档把四组 DTO 与事件载荷聚成一份 schema，
+- `contracts/document.py`：根文档把五组 DTO（catalog/analysis/playback/settings/studio）
+  与事件载荷聚成一份 schema，
   `schema_digest()` 作为产物指纹（写在 TS 头部，也由 `GET /api/contract` 回给客户端）。
 - 重新生成：`python scripts/gen_web_contract.py`；只校验：`--check`（到达 redeye
   视 CI 与 `tests/test_contracts.py::test_contract_artifacts_are_current`）。
@@ -354,3 +355,12 @@ P3-05 的目标草案。
 `Record<string, string | boolean>`）：值的集合由 settings 表内容决定，但**写入**已被
 白名单约束；`PUT` 的响应是具名的 `SettingsPatchResult`。若 P4-02 需要穷举键，可按
 本§把 `SettingsView` 收紧为具名模型（只增不改即可）。
+
+**M1 增补（Studio，2026-12-28）**：新增 `contracts/models_studio.py` 与契约组
+`studio`（项目/角色/行/句级参数/生成历史/任务/导出 DTO，含请求体）；句级参数
+直接复用 `studio.params` 的 pydantic 模型。新增 `/api/studio/*` 22 个路由，其中
+3 个二进制端点（行音频/历史 take 音频/导出下载）按阅读器音频端点同口径登记在
+`tests/test_contracts.py::ROUTE_EXEMPTIONS`。**只增不改**：`CONTRACT_VERSION`
+保持 1，未改任何既有端点/事件载荷；契约产物重新生成后
+`schemaDigest=21dee498242a748f`（`/api/contract` 与 TS 头部同值）。
+`contracts/registry.py::_endpoint_modules` 已纳入 `studio` 端点模块。

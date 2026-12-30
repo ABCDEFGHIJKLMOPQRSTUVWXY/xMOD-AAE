@@ -51,7 +51,9 @@ def test_snapshot_excludes_secrets_and_restores(tmp_path):
 
     snap = tmp_path / "snap"
     info = mod.snapshot(data, snap)
-    assert info["schemaVersion"] == 11
+    from storage.migrations import CURRENT_VERSION
+
+    assert info["schemaVersion"] == CURRENT_VERSION
     assert info["secretsPresent"] is True
     assert not (snap / "secrets.json").exists()
     exported = json.loads((snap / "manual-export.json").read_text(encoding="utf-8"))

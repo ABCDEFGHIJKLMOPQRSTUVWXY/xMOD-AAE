@@ -2363,6 +2363,999 @@
       "title": "StartAnalysisBody",
       "type": "object"
     },
+    "StudioEmotion": {
+      "additionalProperties": false,
+      "description": "情绪/风格：标签 + 强度 + 可选自由表演指导（导演式）。",
+      "properties": {
+        "intensity": {
+          "default": 1.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Intensity",
+          "type": "number"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Tags",
+          "type": "array"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "StudioEmotion",
+      "type": "object"
+    },
+    "StudioEmotionTagGroup": {
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "tags"
+      ],
+      "title": "StudioEmotionTagGroup",
+      "type": "object"
+    },
+    "StudioEmotionTagsResponse": {
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/StudioEmotionTagGroup"
+          },
+          "title": "Groups",
+          "type": "array"
+        }
+      },
+      "required": [
+        "groups"
+      ],
+      "title": "StudioEmotionTagsResponse",
+      "type": "object"
+    },
+    "StudioExport": {
+      "properties": {
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "downloadUrl": {
+          "title": "Downloadurl",
+          "type": "string"
+        },
+        "durationMs": {
+          "title": "Durationms",
+          "type": "integer"
+        },
+        "exportId": {
+          "title": "Exportid",
+          "type": "string"
+        },
+        "fileName": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "mp3",
+            "wav"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "lineCount": {
+          "title": "Linecount",
+          "type": "integer"
+        },
+        "projectId": {
+          "title": "Projectid",
+          "type": "string"
+        },
+        "timeline": {
+          "$ref": "#/$defs/StudioTimeline"
+        }
+      },
+      "required": [
+        "exportId",
+        "projectId",
+        "format",
+        "fileName",
+        "downloadUrl",
+        "durationMs",
+        "lineCount",
+        "createdAt",
+        "timeline"
+      ],
+      "title": "StudioExport",
+      "type": "object"
+    },
+    "StudioExportBody": {
+      "properties": {
+        "autoRender": {
+          "default": true,
+          "title": "Autorender",
+          "type": "boolean"
+        },
+        "format": {
+          "default": "mp3",
+          "enum": [
+            "mp3",
+            "wav"
+          ],
+          "title": "Format",
+          "type": "string"
+        }
+      },
+      "title": "StudioExportBody",
+      "type": "object"
+    },
+    "StudioInlineTag": {
+      "additionalProperties": false,
+      "description": "行内标签（MiMo ``[音频标签]``/指导括号），``at`` 为原文（不含标签）的码点偏移。",
+      "properties": {
+        "at": {
+          "minimum": 0,
+          "title": "At",
+          "type": "integer"
+        },
+        "tag": {
+          "maxLength": 24,
+          "minLength": 1,
+          "title": "Tag",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "tag"
+      ],
+      "title": "StudioInlineTag",
+      "type": "object"
+    },
+    "StudioJob": {
+      "properties": {
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "currentLineId": {
+          "title": "Currentlineid",
+          "type": "string"
+        },
+        "done": {
+          "title": "Done",
+          "type": "integer"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/StudioJobError"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "projectId": {
+          "title": "Projectid",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "part",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "jobId",
+        "projectId",
+        "status",
+        "total",
+        "done",
+        "failed",
+        "currentLineId",
+        "errors",
+        "createdAt"
+      ],
+      "title": "StudioJob",
+      "type": "object"
+    },
+    "StudioJobAccepted": {
+      "properties": {
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "jobId",
+        "total"
+      ],
+      "title": "StudioJobAccepted",
+      "type": "object"
+    },
+    "StudioJobError": {
+      "properties": {
+        "error": {
+          "title": "Error",
+          "type": "string"
+        },
+        "lineId": {
+          "title": "Lineid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "error"
+      ],
+      "title": "StudioJobError",
+      "type": "object"
+    },
+    "StudioLine": {
+      "properties": {
+        "audioKey": {
+          "title": "Audiokey",
+          "type": "string"
+        },
+        "audioUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Audiourl"
+        },
+        "durationMs": {
+          "title": "Durationms",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "idx": {
+          "title": "Idx",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "narration",
+            "dialogue"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "locked": {
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "params": {
+          "$ref": "#/$defs/StudioLineParams"
+        },
+        "projectId": {
+          "title": "Projectid",
+          "type": "string"
+        },
+        "roleId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Roleid"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "ok",
+            "stale",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "idx",
+        "kind",
+        "text",
+        "roleId",
+        "params",
+        "locked",
+        "status",
+        "audioKey",
+        "durationMs",
+        "error",
+        "updatedAt"
+      ],
+      "title": "StudioLine",
+      "type": "object"
+    },
+    "StudioLineParams": {
+      "additionalProperties": false,
+      "description": "一句的句级参数（默认值可整体省略；存储只落非默认值）。",
+      "properties": {
+        "emotion": {
+          "$ref": "#/$defs/StudioEmotion"
+        },
+        "inlineTags": {
+          "items": {
+            "$ref": "#/$defs/StudioInlineTag"
+          },
+          "maxItems": 20,
+          "title": "Inlinetags",
+          "type": "array"
+        },
+        "pauseAfterMs": {
+          "default": 0,
+          "maximum": 3000,
+          "minimum": 0,
+          "title": "Pauseafterms",
+          "type": "integer"
+        },
+        "pauseBeforeMs": {
+          "default": 0,
+          "maximum": 3000,
+          "minimum": 0,
+          "title": "Pausebeforems",
+          "type": "integer"
+        },
+        "pitchSt": {
+          "default": 0.0,
+          "maximum": 12.0,
+          "minimum": -12.0,
+          "title": "Pitchst",
+          "type": "number"
+        },
+        "rate": {
+          "default": 1.0,
+          "maximum": 2.0,
+          "minimum": 0.5,
+          "title": "Rate",
+          "type": "number"
+        },
+        "volumeDb": {
+          "default": 0.0,
+          "maximum": 6.0,
+          "minimum": -12.0,
+          "title": "Volumedb",
+          "type": "number"
+        }
+      },
+      "title": "StudioLineParams",
+      "type": "object"
+    },
+    "StudioLinePatchBody": {
+      "properties": {
+        "locked": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Locked"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StudioLineParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "roleId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roleid"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        }
+      },
+      "title": "StudioLinePatchBody",
+      "type": "object"
+    },
+    "StudioLineTakesResponse": {
+      "properties": {
+        "takes": {
+          "items": {
+            "$ref": "#/$defs/StudioTake"
+          },
+          "title": "Takes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "takes"
+      ],
+      "title": "StudioLineTakesResponse",
+      "type": "object"
+    },
+    "StudioProjectCreateBody": {
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "StudioProjectCreateBody",
+      "type": "object"
+    },
+    "StudioProjectDetail": {
+      "properties": {
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/StudioLine"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "narratorRoleId": {
+          "title": "Narratorroleid",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/StudioRole"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "createdAt",
+        "updatedAt",
+        "narratorRoleId",
+        "roles",
+        "lines"
+      ],
+      "title": "StudioProjectDetail",
+      "type": "object"
+    },
+    "StudioProjectList": {
+      "properties": {
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/StudioProjectSummary"
+          },
+          "title": "Projects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "title": "StudioProjectList",
+      "type": "object"
+    },
+    "StudioProjectPatchBody": {
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "StudioProjectPatchBody",
+      "type": "object"
+    },
+    "StudioProjectSummary": {
+      "properties": {
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "lineCount": {
+          "title": "Linecount",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "lineCount",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "StudioProjectSummary",
+      "type": "object"
+    },
+    "StudioRenderBody": {
+      "properties": {
+        "force": {
+          "default": false,
+          "title": "Force",
+          "type": "boolean"
+        }
+      },
+      "title": "StudioRenderBody",
+      "type": "object"
+    },
+    "StudioRenderProjectBody": {
+      "properties": {
+        "force": {
+          "default": false,
+          "title": "Force",
+          "type": "boolean"
+        },
+        "lineIds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lineids"
+        },
+        "staleOnly": {
+          "default": true,
+          "title": "Staleonly",
+          "type": "boolean"
+        }
+      },
+      "title": "StudioRenderProjectBody",
+      "type": "object"
+    },
+    "StudioRole": {
+      "properties": {
+        "alias": {
+          "title": "Alias",
+          "type": "string"
+        },
+        "color": {
+          "title": "Color",
+          "type": "string"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "driverId": {
+          "title": "Driverid",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "locked": {
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "projectId": {
+          "title": "Projectid",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        },
+        "voiceDescription": {
+          "title": "Voicedescription",
+          "type": "string"
+        },
+        "voiceId": {
+          "title": "Voiceid",
+          "type": "string"
+        },
+        "voiceMode": {
+          "enum": [
+            "preset",
+            "voicedesign",
+            "voiceclone"
+          ],
+          "title": "Voicemode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "alias",
+        "color",
+        "voiceMode",
+        "driverId",
+        "voiceId",
+        "voiceDescription",
+        "locked",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "StudioRole",
+      "type": "object"
+    },
+    "StudioRoleCreateBody": {
+      "properties": {
+        "alias": {
+          "default": "",
+          "title": "Alias",
+          "type": "string"
+        },
+        "color": {
+          "default": "",
+          "title": "Color",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "voiceDescription": {
+          "default": "",
+          "title": "Voicedescription",
+          "type": "string"
+        },
+        "voiceId": {
+          "default": "",
+          "title": "Voiceid",
+          "type": "string"
+        },
+        "voiceMode": {
+          "default": "preset",
+          "enum": [
+            "preset",
+            "voicedesign"
+          ],
+          "title": "Voicemode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "StudioRoleCreateBody",
+      "type": "object"
+    },
+    "StudioRolePatchBody": {
+      "properties": {
+        "alias": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alias"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "voiceDescription": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voicedescription"
+        },
+        "voiceId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voiceid"
+        },
+        "voiceMode": {
+          "anyOf": [
+            {
+              "enum": [
+                "preset",
+                "voicedesign",
+                "voiceclone"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voicemode"
+        }
+      },
+      "title": "StudioRolePatchBody",
+      "type": "object"
+    },
+    "StudioSplitBody": {
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "StudioSplitBody",
+      "type": "object"
+    },
+    "StudioTake": {
+      "properties": {
+        "audioUrl": {
+          "title": "Audiourl",
+          "type": "string"
+        },
+        "cacheKey": {
+          "title": "Cachekey",
+          "type": "string"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "lineId": {
+          "title": "Lineid",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/StudioLineParams"
+        },
+        "selected": {
+          "title": "Selected",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "lineId",
+        "cacheKey",
+        "params",
+        "selected",
+        "createdAt",
+        "audioUrl"
+      ],
+      "title": "StudioTake",
+      "type": "object"
+    },
+    "StudioTimeline": {
+      "properties": {
+        "durationMs": {
+          "title": "Durationms",
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/StudioTimelineLine"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "projectId": {
+          "title": "Projectid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "durationMs",
+        "lines"
+      ],
+      "title": "StudioTimeline",
+      "type": "object"
+    },
+    "StudioTimelineLine": {
+      "properties": {
+        "endMs": {
+          "title": "Endms",
+          "type": "integer"
+        },
+        "idx": {
+          "title": "Idx",
+          "type": "integer"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "lineId": {
+          "title": "Lineid",
+          "type": "string"
+        },
+        "roleId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Roleid"
+        },
+        "roleName": {
+          "title": "Rolename",
+          "type": "string"
+        },
+        "startMs": {
+          "title": "Startms",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "idx",
+        "roleId",
+        "roleName",
+        "kind",
+        "text",
+        "startMs",
+        "endMs"
+      ],
+      "title": "StudioTimelineLine",
+      "type": "object"
+    },
     "TakeoverBody": {
       "description": "显式接管播放控制权（多标签页里只有活动客户端能推进正文）。",
       "properties": {
@@ -2736,6 +3729,87 @@
     },
     "settings_VoiceInfo": {
       "$ref": "#/$defs/VoiceInfo"
+    },
+    "studio_StudioEmotion": {
+      "$ref": "#/$defs/StudioEmotion"
+    },
+    "studio_StudioEmotionTagGroup": {
+      "$ref": "#/$defs/StudioEmotionTagGroup"
+    },
+    "studio_StudioEmotionTagsResponse": {
+      "$ref": "#/$defs/StudioEmotionTagsResponse"
+    },
+    "studio_StudioExport": {
+      "$ref": "#/$defs/StudioExport"
+    },
+    "studio_StudioExportBody": {
+      "$ref": "#/$defs/StudioExportBody"
+    },
+    "studio_StudioInlineTag": {
+      "$ref": "#/$defs/StudioInlineTag"
+    },
+    "studio_StudioJob": {
+      "$ref": "#/$defs/StudioJob"
+    },
+    "studio_StudioJobAccepted": {
+      "$ref": "#/$defs/StudioJobAccepted"
+    },
+    "studio_StudioJobError": {
+      "$ref": "#/$defs/StudioJobError"
+    },
+    "studio_StudioLine": {
+      "$ref": "#/$defs/StudioLine"
+    },
+    "studio_StudioLineParams": {
+      "$ref": "#/$defs/StudioLineParams"
+    },
+    "studio_StudioLinePatchBody": {
+      "$ref": "#/$defs/StudioLinePatchBody"
+    },
+    "studio_StudioLineTakesResponse": {
+      "$ref": "#/$defs/StudioLineTakesResponse"
+    },
+    "studio_StudioProjectCreateBody": {
+      "$ref": "#/$defs/StudioProjectCreateBody"
+    },
+    "studio_StudioProjectDetail": {
+      "$ref": "#/$defs/StudioProjectDetail"
+    },
+    "studio_StudioProjectList": {
+      "$ref": "#/$defs/StudioProjectList"
+    },
+    "studio_StudioProjectPatchBody": {
+      "$ref": "#/$defs/StudioProjectPatchBody"
+    },
+    "studio_StudioProjectSummary": {
+      "$ref": "#/$defs/StudioProjectSummary"
+    },
+    "studio_StudioRenderBody": {
+      "$ref": "#/$defs/StudioRenderBody"
+    },
+    "studio_StudioRenderProjectBody": {
+      "$ref": "#/$defs/StudioRenderProjectBody"
+    },
+    "studio_StudioRole": {
+      "$ref": "#/$defs/StudioRole"
+    },
+    "studio_StudioRoleCreateBody": {
+      "$ref": "#/$defs/StudioRoleCreateBody"
+    },
+    "studio_StudioRolePatchBody": {
+      "$ref": "#/$defs/StudioRolePatchBody"
+    },
+    "studio_StudioSplitBody": {
+      "$ref": "#/$defs/StudioSplitBody"
+    },
+    "studio_StudioTake": {
+      "$ref": "#/$defs/StudioTake"
+    },
+    "studio_StudioTimeline": {
+      "$ref": "#/$defs/StudioTimeline"
+    },
+    "studio_StudioTimelineLine": {
+      "$ref": "#/$defs/StudioTimelineLine"
     }
   },
   "required": [
@@ -2796,6 +3870,33 @@
     "settings_CacheClearResponse",
     "settings_HealthResponse",
     "settings_ContractInfo",
+    "studio_StudioEmotion",
+    "studio_StudioInlineTag",
+    "studio_StudioLineParams",
+    "studio_StudioRole",
+    "studio_StudioLine",
+    "studio_StudioProjectSummary",
+    "studio_StudioProjectList",
+    "studio_StudioProjectDetail",
+    "studio_StudioProjectCreateBody",
+    "studio_StudioProjectPatchBody",
+    "studio_StudioSplitBody",
+    "studio_StudioRoleCreateBody",
+    "studio_StudioRolePatchBody",
+    "studio_StudioLinePatchBody",
+    "studio_StudioRenderBody",
+    "studio_StudioTake",
+    "studio_StudioLineTakesResponse",
+    "studio_StudioRenderProjectBody",
+    "studio_StudioJobAccepted",
+    "studio_StudioJobError",
+    "studio_StudioJob",
+    "studio_StudioExportBody",
+    "studio_StudioTimelineLine",
+    "studio_StudioTimeline",
+    "studio_StudioExport",
+    "studio_StudioEmotionTagGroup",
+    "studio_StudioEmotionTagsResponse",
     "events_SseEventPayloads"
   ],
   "title": "ContractDocument",

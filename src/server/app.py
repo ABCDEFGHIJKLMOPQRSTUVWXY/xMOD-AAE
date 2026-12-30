@@ -110,6 +110,7 @@ def create_app(
     from .endpoints.chapters import router as chapters_router
     from .endpoints.playback import router as playback_router
     from .endpoints.settings import router as settings_router
+    from .endpoints.studio import router as studio_router
     from .endpoints.voices import router as voices_router
 
     app.include_router(books_router)
@@ -120,6 +121,7 @@ def create_app(
     app.include_router(settings_router)
     app.include_router(voices_router)
     app.include_router(cache_router)
+    app.include_router(studio_router)
 
     # ── 健康/元信息（无需鉴权，供 run.py 探测端口就绪）────────────
     @app.get("/api/health", response_model=HealthResponse)

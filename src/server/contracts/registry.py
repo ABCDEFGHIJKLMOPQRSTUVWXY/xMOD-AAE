@@ -24,10 +24,21 @@ def _endpoint_modules() -> tuple[Any, ...]:
         chapters,
         playback,
         settings,
+        studio,
         voices,
     )
 
-    return (books, chapters, characters, playback, analysis, settings, voices, cache)
+    return (
+        books,
+        chapters,
+        characters,
+        playback,
+        analysis,
+        settings,
+        voices,
+        cache,
+        studio,
+    )
 
 
 def iter_declared_routes() -> list[APIRoute]:

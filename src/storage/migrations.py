@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 11
+CURRENT_VERSION = 12
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -407,6 +407,76 @@ CREATE TABLE IF NOT EXISTS stale_chunk_marks (
 );
 """
 
+# v12：语音合成编辑器 Studio 的独立项目（M1）。与阅读器/分析表完全独立，
+# 只有 studio_* 表；项目/角色/行/生成历史/导出记录。
+_V12_TABLES = """
+CREATE TABLE IF NOT EXISTS studio_projects (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'script',
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS studio_roles (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    voice_mode TEXT NOT NULL DEFAULT 'preset',
+    driver_id TEXT NOT NULL DEFAULT 'mimo',
+    voice_id TEXT NOT NULL DEFAULT '',
+    voice_description TEXT NOT NULL DEFAULT '',
+    sample_path TEXT NOT NULL DEFAULT '',
+    sample_hash TEXT NOT NULL DEFAULT '',
+    locked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS studio_lines (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'narration',
+    text TEXT NOT NULL DEFAULT '',
+    role_id TEXT REFERENCES studio_roles(id) ON DELETE SET NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    locked INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    audio_key TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS studio_takes (
+    id TEXT PRIMARY KEY,
+    line_id TEXT NOT NULL REFERENCES studio_lines(id) ON DELETE CASCADE,
+    cache_key TEXT NOT NULL,
+    audio_path TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    selected INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS studio_exports (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    path TEXT NOT NULL,
+    timeline_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_studio_roles_project ON studio_roles(project_id);
+CREATE INDEX IF NOT EXISTS idx_studio_lines_project ON studio_lines(project_id, idx);
+CREATE INDEX IF NOT EXISTS idx_studio_takes_line ON studio_takes(line_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_studio_exports_project ON studio_exports(project_id, created_at);
+"""
+
 # v10：知识来源位置（P2-05）。
 # 检索要按「章节/块进度」截断，但 characters/character_aliases/relationships/
 # memory_items 原本都没有位置列。这里补来源，并从现有数据能确定的部分回填：
@@ -627,6 +697,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v10(conn)
     if version < 11:
         _migrate_v11(conn)
+    if version < 12:
+        _migrate_v12(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -649,6 +721,13 @@ def _migrate_v11(conn: sqlite3.Connection) -> int:
     """重分析截断后的 stale 标记（P2-06）。"""
     conn.executescript(_V11_TABLES)
     conn.execute("PRAGMA user_version = 11")
+    conn.commit()
+
+
+def _migrate_v12(conn: sqlite3.Connection) -> int:
+    """语音合成编辑器 Studio 独立项目表（M1）。"""
+    conn.executescript(_V12_TABLES)
+    conn.execute("PRAGMA user_version = 12")
     conn.commit()
 
 
