@@ -216,7 +216,7 @@ function takeSummary(take: StudioTake): string {
     <div class="section">
       <div class="section-title">情绪 / 风格</div>
       <p v-if="voicedesignMode" class="hint warn">
-        音色设计模式：只发送情绪标签与行内标签；强度/表演指导/语速不会发送。
+        音色设计模式：只发送情绪标签与行内标签；强度/表演指导不会发送。语速在本地后处理生效。
       </p>
       <div class="chips">
         <template v-for="group in emotionGroups" :key="group.label">
@@ -289,7 +289,7 @@ function takeSummary(take: StudioTake): string {
           :max="STUDIO_RATE_MAX"
           step="0.05"
           :value="draft.rate"
-          :disabled="voicedesignMode || busy"
+          :disabled="busy"
           @change="onRateChange"
         />
         <span class="value">倍率（1.0 不变）</span>

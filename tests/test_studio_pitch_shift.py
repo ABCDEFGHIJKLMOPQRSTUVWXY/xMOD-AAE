@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""句级后处理（S-05）：半音偏移/音量的滤镜构造与 ffmpeg 集成（缺 ffmpeg 跳过）。"""
+"""句级后处理（S-05）：半音偏移/语速/音量的滤镜构造与 ffmpeg 集成（缺 ffmpeg 跳过）。"""
 from __future__ import annotations
 
 import math
@@ -70,6 +70,7 @@ def test_pitch_ratio_matches_equal_temperament():
 
 def test_build_audio_filter_defaults_and_combinations():
     assert build_audio_filter(0, 0) is None
+    assert build_audio_filter(0, 0, 1.0) is None
     only_volume = build_audio_filter(0, -3.0)
     assert only_volume == "volume=-3.0dB"
     only_pitch = build_audio_filter(2.0, 0)
@@ -79,6 +80,17 @@ def test_build_audio_filter_defaults_and_combinations():
     both = build_audio_filter(1.0, 2.5)
     assert both is not None
     assert both.index("volume=") < both.index("rubberband=")
+    # 语速走本地 atempo，可与音量/半音组合，且排在最后
+    assert build_audio_filter(0, 0, 1.25) == "atempo=1.25"
+    assert build_audio_filter(0, 0, 0.8) == "atempo=0.8"
+    combo = build_audio_filter(1.0, 2.5, 0.8)
+    assert combo is not None
+    assert (
+        combo.index("volume=")
+        < combo.index("rubberband=")
+        < combo.index("atempo=")
+    )
+    assert combo.endswith("atempo=0.8")
 
 
 def test_build_audio_filter_rejects_out_of_range():
@@ -86,6 +98,10 @@ def test_build_audio_filter_rejects_out_of_range():
         build_audio_filter(13, 0)
     with pytest.raises(StudioError):
         build_audio_filter(0, 7)
+    with pytest.raises(StudioError):
+        build_audio_filter(0, 0, 0.4)
+    with pytest.raises(StudioError):
+        build_audio_filter(0, 0, 2.1)
 
 
 def test_wav_duration_and_signature_check(tmp_path):
@@ -115,6 +131,36 @@ def test_post_processing_keeps_duration_and_shifts_pitch(tmp_path):
     )
 
     with wave.open(shifted, "rb") as reader:
+        assert (reader.getnchannels(), reader.getsampwidth(), reader.getframerate()) == (
+            1,
+            2,
+            24000,
+        )
+
+
+@requires_ffmpeg
+@requires_ffmpeg
+def test_rate_post_processing_changes_duration_and_keeps_pitch(tmp_path):
+    source = _write(tmp_path / "in.wav", wav_bytes(seconds=0.6, sample_rate=24000, freq=440.0))
+    base_duration = wav_duration_ms(source)
+    base_freq = _estimate_freq(source)
+    assert base_freq == pytest.approx(440, rel=0.05)
+
+    slow = str(tmp_path / "slow.wav")
+    apply_post_processing(source, slow, pitch_st=0, volume_db=0, rate=0.8)
+    assert wav_duration_ms(slow) == pytest.approx(base_duration / 0.8, rel=0.03)
+    assert _estimate_freq(slow) == pytest.approx(base_freq, rel=0.05)
+
+    fast = str(tmp_path / "fast.wav")
+    apply_post_processing(source, fast, pitch_st=0, volume_db=0, rate=1.25)
+    assert wav_duration_ms(fast) == pytest.approx(base_duration / 1.25, rel=0.03)
+    assert _estimate_freq(fast) == pytest.approx(base_freq, rel=0.05)
+
+    combo = str(tmp_path / "combo.wav")
+    apply_post_processing(source, combo, pitch_st=2.0, volume_db=-3.0, rate=1.25)
+    assert wav_duration_ms(combo) == pytest.approx(base_duration / 1.25, rel=0.03)
+    assert _estimate_freq(combo) == pytest.approx(base_freq * pitch_ratio(2), rel=0.05)
+    with wave.open(combo, "rb") as reader:
         assert (reader.getnchannels(), reader.getsampwidth(), reader.getframerate()) == (
             1,
             2,

@@ -576,13 +576,26 @@ def _run_ffmpeg(ffmpeg: str, args: list[str]) -> None:
         raise RuntimeError(f"ffmpeg failed ({result.returncode}): {stderr}")
 
 
+def _p4_instruction(rate: float) -> str:
+    """P0 实验用的「旧版指令语速」原文（产品代码已改为本地 atempo，此处固定保留以复现实验）。"""
+    if rate == 1.0:
+        return ""
+    percent = int(round(abs(rate - 1.0) * 100))
+    direction = "快" if rate > 1.0 else "慢"
+    return f"用自然的语气说话，语速比平时{direction}{percent}%。"
+
+
 def run_p4(runner: PocRunner) -> dict[str, Any]:
     instruction: dict[str, Any] = {}
     for rate in P4_RATES:
         runs: list[dict[str, Any]] = []
         for replicate in range(1, 4):
-            params = make_params(rate=rate)
-            call = build_call(ROLE_PRESET, params, P4_TEXT)
+            call = {
+                "model": MIMO_MODEL_PRESET,
+                "user_content": _p4_instruction(rate),
+                "assistant_content": P4_TEXT,
+                "audio_voice": ROLE_PRESET["voice_id"],
+            }
             name = f"p4_instr_{str(rate).replace('.', '_')}_r{replicate}"
             res = runner.run("P4", name, call, replicate=replicate)
             res["rate"] = rate

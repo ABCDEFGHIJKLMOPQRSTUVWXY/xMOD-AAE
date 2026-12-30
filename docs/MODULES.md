@@ -680,7 +680,7 @@ V2 表由 `storage/migrations.py` 建立（`CREATE TABLE IF NOT EXISTS`）：
   - `splitter.py` — 确定性切句：段落 → `text_processor.dialogue.extract_spans(min_quote_len=1, min_span_len=1)` → 句末标点切句（>200 字先软标点再硬切）；引号/标点残片不成行；`plan_split` 重切复用（同文本复用旧行；未匹配的锁定行移到末尾）
   - `store.py` — `StudioStore(TransactionalStorage)`：五表 CRUD，复用 `storage.connection` 与同一个 SQLite 库
   - `tts_client.py` — `MiMoStudioClient`（同步 httpx、非流式 WAV）：`build_payload` 三模式；仅 429/5xx/超时/连接重试（指数退避），4xx 立即失败；`audio_data_uri` 样本 data URI（base64 后 ≤10MB）
-  - `pitch_shift.py` — ffmpeg rubberband 半音偏移 + volume；`build_audio_filter`/`wav_duration_ms`/`is_wav_bytes`；失败抛 `StudioError(code=internal)`
+  - `pitch_shift.py` — ffmpeg rubberband 半音偏移 + atempo 语速 + volume；`build_audio_filter(pitchSt, volumeDb, rate=1.0)`（顺序 volume→rubberband→atempo，全默认返回 None）/`wav_duration_ms`/`is_wav_bytes`；失败抛 `StudioError(code=internal)`
   - `renderer.py` — `StudioRenderer.render_line`：角色解析（`role_id=NULL` 回退旁白）→ 指纹/缓存 → MiMo → 后处理 → takes/行状态；`force` 跳过缓存并写 `<key>-<nonce>.wav`（不覆盖旧 take 文件）；失败置 `failed` 并保留旧 `audio_key`
   - `exporter.py` — `StudioExporter.export_project`：缺失/过期行自动渲染（锁定缺失行报 409）→ 24kHz mono s16 拼接（含 pauseBefore/After 静音）→ WAV/MP3 → 时间轴 JSON + `studio_exports` 行；`export_file` 以 commonpath 防穿越
   - `service.py` — `StudioService`：项目/角色/行/规则分角/takes/批量任务（内存 OrderedDict + daemon 线程**串行**）/导出/音频路径；`server/deps.py::get_studio_service()` 惰性单例
@@ -693,7 +693,7 @@ V2 表由 `storage/migrations.py` 建立（`CREATE TABLE IF NOT EXISTS`）：
 - 关键不变量：
   1. 行文本为纯文本；`(风格)` 前缀与行内标签在渲染时由参数构造，原文可回显；
   2. 参数默认值不落存储、不进指纹（只影响输出的语义字段入键；voiceclone 用 `sample_hash` 不用路径）；
-  3. `voicedesign` 模式只发送 `user=音色描述`，强度/指导/语速不发送且不进指纹；
+  3. `voicedesign` 模式只发送 `user=音色描述`，强度/指导不发送且不进指纹；语速对所有模式都经本地 atempo 生效并始终入指纹；
   4. 锁定行永不被规则分角/切句重排/批量渲染（含导出自动渲染）覆盖；
   5. 任何失败（MiMo/ffmpeg/校验）都落到行 `failed` + error，不静默产出未处理音频；
   6. 独立于阅读器：不触碰既有 player/CacheManager/SSE 契约与表。

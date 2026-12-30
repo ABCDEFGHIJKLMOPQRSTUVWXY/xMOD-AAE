@@ -86,7 +86,6 @@ def test_render_line_sends_emotion_instruction_and_tags(env):
         {
             "params": {
                 "emotion": {"tags": ["悲伤", "压低"], "intensity": 1.5, "text": "低声一些"},
-                "rate": 0.8,
                 "inlineTags": [{"at": 1, "tag": "（叹气）"}],
             }
         },
@@ -96,7 +95,7 @@ def test_render_line_sends_emotion_instruction_and_tags(env):
     assert call["model"] == "mimo-v2.5-tts"
     assert "低声一些" in call["user"]
     assert "悲伤、压低" in call["user"]
-    assert "慢20%" in call["user"]
+    assert "语速" not in call["user"]  # 语速不进入 MiMo 指令
     assert call["assistant"] == "(悲伤 压低)你（叹气）好。"
     assert call["voice"] == "冰糖"
 
@@ -200,10 +199,10 @@ def test_voicedesign_role_uses_description_and_ignores_instruction_only_params(e
     assert call["assistant"] == "你好。"
     assert call["voice"] is None
 
-    # 强度/指导/语速不发送 → 同一缓存键，再渲染不调 MiMo
+    # 强度/指导不发送 → 指纹不变，再渲染命中缓存不调 MiMo
     service.patch_line(
         line_id,
-        {"params": {"emotion": {"intensity": 1.8, "text": "缓慢"}, "rate": 0.7}},
+        {"params": {"emotion": {"intensity": 1.8, "text": "缓慢"}}},
     )
     again = service.render_line(line_id)
     assert tts.call_count == 1
@@ -215,6 +214,29 @@ def test_voicedesign_role_uses_description_and_ignores_instruction_only_params(e
     service.render_line(line_id)
     assert tts.call_count == 2
     assert tts.calls[-1]["assistant"] == "(悲伤)你好。"
+
+
+@requires_ffmpeg
+def test_voicedesign_rate_change_is_post_processed(env):
+    service, _store, tts = env
+    project = _project(service, "你好。")
+    pid = project["id"]
+    role = service.create_role(
+        pid, name="设计者", voice_mode="voicedesign", voice_description="清亮活泼的女声"
+    )
+    line_id = project["lines"][0]["id"]
+    service.patch_line(line_id, {"roleId": role["id"]})
+    first = service.render_line(line_id)
+    assert first["durationMs"] == 200
+    assert tts.calls[-1]["user"] == "清亮活泼的女声"
+
+    service.patch_line(line_id, {"params": {"rate": 0.8}})
+    slower = service.render_line(line_id)
+    assert slower["status"] == "ok"
+    assert tts.call_count == 2
+    assert tts.calls[-1]["user"] == "清亮活泼的女声"  # 语速不进指令
+    assert slower["audioKey"] != first["audioKey"]
+    assert slower["durationMs"] == pytest.approx(250, abs=20)
 
 
 def test_voiceclone_role_sends_sample_data_uri(env):
@@ -313,6 +335,29 @@ def test_pitch_shift_post_processing_keeps_duration(env):
     service.patch_line(line_id, {"params": {"pitchSt": 2.0, "volumeDb": -3.0}})
     service.render_line(line_id)
     assert tts.call_count == 3
+
+
+@requires_ffmpeg
+def test_rate_is_applied_by_local_post_processing(env):
+    service, _store, tts = env
+    project = _project(service, "你好。")
+    line_id = project["lines"][0]["id"]
+    base = service.render_line(line_id)
+    assert base["durationMs"] == 200
+    assert tts.calls[-1]["user"] == ""
+
+    service.patch_line(line_id, {"params": {"rate": 0.8}})
+    slower = service.render_line(line_id)
+    assert slower["status"] == "ok"
+    assert tts.call_count == 2
+    assert tts.calls[-1]["user"] == ""  # 语速不进 MiMo 指令
+    assert slower["audioKey"] != base["audioKey"]
+    assert slower["durationMs"] == pytest.approx(250, abs=20)
+
+    service.patch_line(line_id, {"params": {"rate": 1.25}})
+    faster = service.render_line(line_id)
+    assert tts.call_count == 3
+    assert faster["durationMs"] == pytest.approx(160, abs=20)
 
 
 @requires_ffmpeg

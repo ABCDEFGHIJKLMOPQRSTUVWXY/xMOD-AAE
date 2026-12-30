@@ -140,7 +140,7 @@ def test_style_instruction_neutral_is_empty():
     assert build_style_instruction(StudioLineParams()) == ""
 
 
-def test_style_instruction_covers_tags_guide_intensity_rate():
+def test_style_instruction_covers_tags_guide_intensity_but_not_rate():
     params = normalize_params(
         {
             "emotion": {"tags": ["悲伤", "压低"], "intensity": 1.0, "text": ""},
@@ -154,11 +154,14 @@ def test_style_instruction_covers_tags_guide_intensity_rate():
         }
     )
     instruction = build_style_instruction(params)
-    assert instruction == "低声一点，用自然的语气说话，情绪强度非常强烈，语速比平时快25%。"
+    assert instruction == "低声一点，用自然的语气说话，情绪强度非常强烈。"
+    assert "语速" not in instruction
     slow = build_style_instruction(
         normalize_params({"rate": 0.8, "emotion": {"tags": ["平静"]}})
     )
-    assert "语速比平时慢20%" in slow and "用平静的语气说话" in slow
+    assert slow == "用平静的语气说话。"
+    # 只改语速不产生 MiMo 指令（由本地 atempo 后处理实现）
+    assert build_style_instruction(normalize_params({"rate": 0.8})) == ""
 
 
 def test_style_tags_and_assistant_text():
@@ -213,6 +216,14 @@ def test_fingerprint_stable_and_sensitive_to_effective_fields():
         role, changed_tag, build_assistant_text("你好。", changed_tag)
     ) != fp1
 
+    changed_rate = normalize_params(
+        {"emotion": {"tags": ["悲伤"]}, "pitchSt": 2.0, "rate": 0.8}
+    )
+    fp_rate = build_cache_fingerprint(
+        role, changed_rate, build_assistant_text("你好。", changed_rate)
+    )
+    assert fp_rate != fp1 and fp_rate["rate"] == 0.8
+
 
 def test_fingerprint_uses_sample_hash_for_voiceclone():
     role = _role("voiceclone", sample_hash="abc123")
@@ -232,13 +243,17 @@ def test_voicedesign_fingerprint_ignores_instruction_only_params():
     base = StudioLineParams()
     assistant = build_assistant_text("你好。", base)
     fp_base = build_cache_fingerprint(role, base, assistant)
-    # voicedesign 的 user 固定为音色描述：强度/指导/语速不会发送，指纹不应变化
-    varied = normalize_params(
-        {"emotion": {"intensity": 1.8, "text": "更慢"}, "rate": 0.7}
-    )
+    assert fp_base["rate"] == 1.0
+    # voicedesign 的 user 固定为音色描述：强度/指导不会发送，指纹不应变化
+    varied = normalize_params({"emotion": {"intensity": 1.8, "text": "更慢"}})
     assert build_cache_fingerprint(
         role, varied, build_assistant_text("你好。", varied)
     ) == fp_base
+    # 语速改由本地 atempo 后处理，对所有模式（含 voicedesign）生效 → 指纹变化
+    slower = normalize_params({"rate": 0.7})
+    assert build_cache_fingerprint(
+        role, slower, build_assistant_text("你好。", slower)
+    ) != fp_base
     # 标签会进入 assistant 前缀 → 指纹变化
     tagged = normalize_params({"emotion": {"tags": ["悲伤"]}})
     assert build_cache_fingerprint(

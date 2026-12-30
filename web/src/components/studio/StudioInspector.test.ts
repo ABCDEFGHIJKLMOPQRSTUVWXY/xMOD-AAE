@@ -154,7 +154,7 @@ describe('StudioInspector', () => {
     expect(lastParams(wrapper).emotion?.text).toBe('低声一点')
   })
 
-  it('disables instruction-only controls for voicedesign roles', async () => {
+  it('disables instruction-only controls for voicedesign roles but keeps post-processing controls', async () => {
     const designer = role({
       id: 'r-design',
       name: '设计者',
@@ -168,9 +168,10 @@ describe('StudioInspector', () => {
     })
     expect(wrapper.get('#emotion-intensity').attributes('disabled')).toBeDefined()
     expect(wrapper.get('#emotion-guide').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('#rate').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#rate').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('#pitch-st').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('音色设计模式')
+    expect(wrapper.text()).toContain('语速在本地后处理生效')
   })
 
   it('adds quick/custom inline tags and removes them', async () => {

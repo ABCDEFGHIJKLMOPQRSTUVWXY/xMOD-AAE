@@ -204,7 +204,7 @@ class StudioRenderer:
             with open(raw_tmp, "wb") as handle:
                 handle.write(wav_bytes)
             try:
-                if build_audio_filter(params.pitchSt, params.volumeDb) is None:
+                if build_audio_filter(params.pitchSt, params.volumeDb, params.rate) is None:
                     os.replace(raw_tmp, final_path)
                 else:
                     apply_post_processing(
@@ -212,6 +212,7 @@ class StudioRenderer:
                         out_tmp,
                         pitch_st=params.pitchSt,
                         volume_db=params.volumeDb,
+                        rate=params.rate,
                         ffmpeg_path=self._ffmpeg(),
                     )
                     os.replace(out_tmp, final_path)

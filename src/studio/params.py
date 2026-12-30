@@ -238,8 +238,9 @@ def _intensity_word(intensity: float) -> str:
 def build_style_instruction(params: StudioLineParams) -> str:
     """构造 user 消息的自然语言表演指令（预设/克隆模式使用）。
 
-    完全中性（无标签/无指导/强度 1.0/语速 1.0）时返回空串——此时不向 MiMo
+    完全中性（无标签/无指导/强度 1.0）时返回空串——此时不向 MiMo
     发送 user 内容，行为与既有阅读器驱动一致。
+    语速（rate）由本地 atempo 后处理实现，不进入 MiMo 指令（P0 ④ 结论）。
     """
     tags = params.emotion.tags
     guide = params.emotion.text
@@ -247,7 +248,6 @@ def build_style_instruction(params: StudioLineParams) -> str:
         not tags
         and not guide
         and params.emotion.intensity == 1.0
-        and params.rate == 1.0
     )
     if neutral:
         return ""
@@ -258,10 +258,6 @@ def build_style_instruction(params: StudioLineParams) -> str:
     parts.append(f"用{tone}的语气说话")
     if params.emotion.intensity != 1.0:
         parts.append(f"情绪强度{_intensity_word(params.emotion.intensity)}")
-    if params.rate != 1.0:
-        percent = int(round(abs(params.rate - 1.0) * 100))
-        direction = "快" if params.rate > 1.0 else "慢"
-        parts.append(f"语速比平时{direction}{percent}%")
     return "，".join(parts) + "。"
 
 
@@ -308,9 +304,10 @@ def build_cache_fingerprint(
     """进 CacheManager ``voice_params`` 的语义指纹（只收真正影响输出的字段）。
 
     - 不含本地路径/base64（样本用 sample_hash 代替）；
-    - 含 ``post_rev`` 与后处理参数（半音偏移、音量）——后处理也属于输出；
-    - voicedesign 模式下 user 是音色描述，情绪强度/指导/语速不发送，
-      因此它们的变化不会改变指纹（输出本来就不变）。
+    - 含 ``post_rev`` 与后处理参数（半音偏移、音量、语速）——后处理也属于输出；
+      语速对所有模式（含 voicedesign）都经本地 atempo 生效，故 rate 始终入指纹；
+    - voicedesign 模式下 user 是音色描述，情绪强度/指导不发送，也不进指纹；
+      情绪标签仍会进入 assistant 前缀，因此照常影响指纹。
     """
     mode = str(role.get("voice_mode") or "preset")
     user_content = build_user_content(role, params)
@@ -321,12 +318,11 @@ def build_cache_fingerprint(
         "user": user_content,
         "assistant": assistant_text,
         "pitchSt": params.pitchSt,
+        "rate": params.rate,
         "volumeDb": params.volumeDb,
     }
     if mode == "voiceclone":
         fingerprint["sampleHash"] = str(role.get("sample_hash") or "")
-    if mode != "voicedesign":
-        fingerprint["rate"] = params.rate
     return fingerprint
 
 
