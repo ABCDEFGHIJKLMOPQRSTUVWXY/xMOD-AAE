@@ -150,6 +150,8 @@
 
 样本目录：`dist/studio-poc/samples/`（以下文件名均相对该目录，共 91 个 WAV）。建议按顺序听，1–5 分（1=差/完全不可辨，5=好/完全可辨）：
 
+**辅助听测页（2026-12-30 新增）**：`scripts/studio/make_listening_sheet.py` 从 `P0_MIMO_POC.json` 生成离线页 `dist/studio-poc/listening.html`（已生成；浏览器直接打开即可，无需联网）。页面按 P1–P5 分组播放全部 61 个听测相关样本（P6 的 30 个为稳定性语料，不需要听），内置下列评分项、localStorage 自动保存与「生成结果 JSON / 复制 JSON」；导出文件保存到 `dist/studio-poc/listening_scores.json` 后交回，用于回填本节与最终结论。复跑生成命令：`.venv\Scripts\python.exe scripts\studio\make_listening_sheet.py`（`--open` 可在生成后自动打开）。
+
 **P1 同一人一致性**
 - [ ] `p1_voicedesign_r1..r5.wav`：同描述 5 次像同一个人吗？___ 分；若能听出不同人，记录哪几次：___
 - [ ] `p1_voiceclone_r1..r5.wav`：用 r1 做样本克隆 5 次像同一个人吗？___ 分；与 voicedesign 组相比谁更稳？
