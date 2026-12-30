@@ -27,6 +27,7 @@ import { useSettingsStore } from './stores/settings'
 import { useUiStore } from './stores/ui'
 import ReaderPage from './views/ReaderPage.vue'
 import SettingsPage from './views/SettingsPage.vue'
+import StudioPage from './views/StudioPage.vue'
 import TasksPage from './views/TasksPage.vue'
 
 const ui = useUiStore()
@@ -250,6 +251,7 @@ onBeforeUnmount(() => {
             @open-book="openBook"
           />
           <SettingsPage v-else-if="location.view === 'settings'" />
+          <StudioPage v-else-if="location.view === 'studio'" />
           <div v-else-if="inReader" class="reader-area">
             <ReaderPage @back="onReaderBack" />
             <ControlBar />

@@ -6,6 +6,7 @@ describe('parseHash', () => {
     expect(parseHash('#/shelf')).toEqual({ view: 'shelf', bookId: null })
     expect(parseHash('#/tasks')).toEqual({ view: 'tasks', bookId: null })
     expect(parseHash('#/settings')).toEqual({ view: 'settings', bookId: null })
+    expect(parseHash('#/studio')).toEqual({ view: 'studio', bookId: null })
     expect(parseHash('#/reader/b1')).toEqual({ view: 'reader', bookId: 'b1' })
   })
 
@@ -28,12 +29,14 @@ describe('buildHash / activeNavKey', () => {
     expect(buildHash('reader', null)).toBe('#/shelf')
     expect(buildHash('shelf')).toBe('#/shelf')
     expect(buildHash('tasks')).toBe('#/tasks')
+    expect(buildHash('studio')).toBe('#/studio')
   })
 
   it('marks shelf active while reading (back semantics)', () => {
     expect(activeNavKey('reader')).toBe('shelf')
     expect(activeNavKey('tasks')).toBe('tasks')
     expect(activeNavKey('settings')).toBe('settings')
+    expect(activeNavKey('studio')).toBe('studio')
     expect(activeNavKey('shelf')).toBe('shelf')
   })
 })
