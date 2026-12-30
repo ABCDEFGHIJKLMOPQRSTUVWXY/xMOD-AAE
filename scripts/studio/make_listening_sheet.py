@@ -268,8 +268,8 @@ function scoreText(field, placeholder) {
 function field(label, control) {
   return el('div', { class: 'field' }, [el('label', { text: label }), control]);
 }
-function scale(field, label) {
-  return field(label, scoreSelect(field, [
+function scale(key, label) {
+  return field(label, scoreSelect(key, [
     ['1', '1 很差'], ['2', '2 较差'], ['3', '3 一般'], ['4', '4 较好'], ['5', '5 很好'],
   ], label));
 }
