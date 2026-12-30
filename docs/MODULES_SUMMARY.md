@@ -10,6 +10,7 @@
 | 文本与分析 | `src/text_processor/` `src/services/` `src/analysis_pipeline/`（11 模块） | 编码/章节/分段；应用服务（解析落库、全量分析、局部重分析）；切块、规则场景、上下文预算、LLM 分析、角色解析、五级校验、叙事状态、记忆、版本、编排 |
 | 存储与角色 | `src/storage/` `src/character_engine/` | `AnalysisRepository`（V2 表）+ `user_version` 幂等迁移；V1 表读写、LLM 底层调用、角色→音色、音色描述 |
 | 语音合成 | `src/tts_engine/` | 合成单元构建、缓存键与淘汰、共享预载循环、drivers（edge-tts / mimo） |
+| 配音工作台（Studio，M1） | `src/studio/`、`src/server/endpoints/studio.py`、`web/src/views/StudioPage.vue` | 独立剧本项目：确定性切句/规则分角 → 句级参数（情绪/音高偏移/语速/音量/停顿/行内标签）→ MiMo 云端逐句合成（缓存/takes/force）→ 本地 ffmpeg rubberband 半音偏移 → 拼接导出 MP3/WAV + 时间轴；schema 12 的 `studio_*` 五表 |
 | 桌面端 | `src/player/` `src/ui/`（8 文件） | Qt 播放状态机、QThread 合成队列、pygame 封装；主窗口编排、书架、章节目录、阅读区、控制条、角色面板、设置、指定角色 |
 | Web 端 | `src/server/` `web/src/` | FastAPI 应用、SSE hub、章节视图契约、无头播放会话、8 组端点；Vue3 的 HTTP/SSE 接入、HTMLAudio 引擎、渲染模型、Pinia stores 与组件 |
 

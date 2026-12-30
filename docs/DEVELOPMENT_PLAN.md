@@ -640,3 +640,10 @@ P3 包化后补可安装包测试，P5 使用独立虚拟环境验证正式依�
 - `docs/reports/refactor/`：实施时生成的报告目录，本次尚未创建报告或执行其测试。
 
 实际启动开发时从 P0-01/P0-02 开始。P0 结束后确认可复现基线，再进入 P1；任何实施顺序调整必须同时更新依赖、验收和数据迁移边界。
+
+## 14. Studio：语音合成编辑器（后续增强，M1）
+
+- 状态：**M1 完成**（2026-12-28；方案与落地记录见 `docs/design/TTS_STUDIO_SOLUTION.md` §16，选型调研见 `docs/research/TTS_STUDIO_EVALUATION.md`）；**P0 未执行**（真实模型验收批次：P6-03 真模型对照 + MiMo 编辑器 PoC）；M2/M3 未开始。
+- 决策（用户 2026-12-28）：默认引擎纯云端 MiMo；先做独立项目（粘贴剧本）；音调为句级半音偏移（本地 ffmpeg rubberband）；P0 与 P6-03 遗留合并做。
+- M1 落地：schema 12 五张 `studio_*` 表（迁移 v11→v12 幂等）；`src/studio/` 9 模块；`/api/studio/*` 22 路由（契约 `CONTRACT_VERSION` 保持 1，`digest=21dee498242a748f`）；`#/studio` 前端（项目/角色/句子检查器/试听/生成历史/批量渲染/导出）；pytest 新增 9 个 Studio 测试文件与 1 个 fixture 辅助。
+- 与主线关系：不影响 P0–P6 完成状态；P6-03 真实模型对照仍为遗留，已并入 Studio P0 批次。

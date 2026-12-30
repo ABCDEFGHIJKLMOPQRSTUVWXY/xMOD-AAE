@@ -8,8 +8,9 @@
 - 导入 TXT（自动识别编码），按章节/段落/对白切分；
 - LLM 角色分析与对白归属，人工纠错与重新分析；
 - Edge TTS / MiMo TTS 音色分配、合成缓存与连续播放；
+- 配音工作台（Studio，M1）：粘贴剧情文本 → 切句/分角色 → 句级音色/情绪/音高偏移/语速/停顿 → 逐句试听、生成历史与锁定 → 整段导出 MP3/WAV + 时间轴（纯云端 MiMo）；
 - 书架、阅读进度、任务面板与设置；
-- 通过 `X-Contract-Version` 做前后端契约协商，数据库版本化迁移（当前 11）。
+- 通过 `X-Contract-Version` 做前后端契约协商，数据库版本化迁移（当前 12）。
 
 ## 安装（发布候选）
 
@@ -37,6 +38,7 @@ xmod-aae --check --strict       # 缺页面/数据目录不可写时退出码 2
 
 - 默认数据目录：`%APPDATA%\xMOD-AAE`（可用 `--data-dir` 改）。
 - `store.db`（SQLite）、`books/`（原书）、`cache/`（音频）、`secrets.json`（凭据回退文件）。
+- Studio（M1）：角色音色样本与导出文件在 `studio/`，合成缓存与生成历史音频在 `cache/studio/`（schema 12 的 `studio_*` 五表）。
 - 凭据优先放 Windows 凭据管理器（keyring），不可用时回退 `secrets.json`；
   `GET /api/settings` 只返回空串与 `has_*` 布尔，不回明文。
 - 升级/回退与保留策略见 `docs/reports/refactor/ROLLBACK_RUNBOOK.md`。
@@ -59,6 +61,7 @@ $env:PYTHONPATH = "src"; .venv\Scripts\python.exe -m xmod_aae --no-browser --por
 ```
 web/ (Vue 3 + Pinia)  →  src/server (FastAPI, SSE)  →  src/services/analysis_service, reader_service, playback
                                │                        src/analysis_pipeline, storage, tts_engine
+                               │                        src/studio（配音工作台：切句/参数/渲染/导出）
                                └── src/xmod_aae (CLI / 发布清单 / 诊断 / 路径)
 ```
 
@@ -72,3 +75,4 @@ web/ (Vue 3 + Pinia)  →  src/server (FastAPI, SSE)  →  src/services/analysis
 - 模块说明：`docs/MODULES.md`（桌面端章节为历史存档）
 - 重构计划与状态：`docs/DEVELOPMENT_PLAN.md`
 - P5 证据：`docs/reports/refactor/`（发布、无 Qt、迁移、回退、门槛审查、Qt 退役）
+- 配音工作台：`docs/design/TTS_STUDIO_SOLUTION.md`（M1 方案与实现记录）、`docs/research/TTS_STUDIO_EVALUATION.md`（选型调研）

@@ -670,3 +670,29 @@ V2 表由 `storage/migrations.py` 建立（`CREATE TABLE IF NOT EXISTS`）：
 8. **状态有界**：`NarrativeState` 的每个列表字段都有滚动上限（活跃角色 20、最近对白 10、重大事件 8、关系更新 8、重要事实 20），Context 另有 2000 token 预算裁剪——prompt 大小不会随书增长。
 9. **分析结果三档只影响续跑策略**：`ok` / `low_confidence` 都算「已完成」（`get_done_chunks`），只有 `failed` 会在下次全量分析时重跑；低置信度结果保留在库中供局部重分析定向处理。
 10. **Web 服务端是决策器，不是播放器**：`PlaybackSession` 只决定「放哪一句、什么时候请客户端放」，真实播放与结束时刻由浏览器回注 ack；因此服务端的 `chunk_index` 推进完全依赖 ack，客户端不发 ack 就会停在 `buffering`。
+
+## 16. Studio：语音合成编辑器（M1）
+
+> 独立于书籍/分析/播放链路的新模块；schema 12 的 `studio_*` 五表，不触碰既有表与 SSE 契约。
+
+- 目录：`src/studio/`
+  - `params.py` — 句级参数模型（`StudioEmotion`/`StudioInlineTag`/`StudioLineParams`，同时是契约 DTO 来源）、归一化、MiMo 文本构造（`build_style_instruction`/`build_assistant_text`/`build_user_content`）、缓存指纹（`build_cache_fingerprint`）、音色绑定校验、情绪标签词表（3 组 27 个）
+  - `splitter.py` — 确定性切句：段落 → `text_processor.dialogue.extract_spans(min_quote_len=1, min_span_len=1)` → 句末标点切句（>200 字先软标点再硬切）；引号/标点残片不成行；`plan_split` 重切复用（同文本复用旧行；未匹配的锁定行移到末尾）
+  - `store.py` — `StudioStore(TransactionalStorage)`：五表 CRUD，复用 `storage.connection` 与同一个 SQLite 库
+  - `tts_client.py` — `MiMoStudioClient`（同步 httpx、非流式 WAV）：`build_payload` 三模式；仅 429/5xx/超时/连接重试（指数退避），4xx 立即失败；`audio_data_uri` 样本 data URI（base64 后 ≤10MB）
+  - `pitch_shift.py` — ffmpeg rubberband 半音偏移 + volume；`build_audio_filter`/`wav_duration_ms`/`is_wav_bytes`；失败抛 `StudioError(code=internal)`
+  - `renderer.py` — `StudioRenderer.render_line`：角色解析（`role_id=NULL` 回退旁白）→ 指纹/缓存 → MiMo → 后处理 → takes/行状态；`force` 跳过缓存并写 `<key>-<nonce>.wav`（不覆盖旧 take 文件）；失败置 `failed` 并保留旧 `audio_key`
+  - `exporter.py` — `StudioExporter.export_project`：缺失/过期行自动渲染（锁定缺失行报 409）→ 24kHz mono s16 拼接（含 pauseBefore/After 静音）→ WAV/MP3 → 时间轴 JSON + `studio_exports` 行；`export_file` 以 commonpath 防穿越
+  - `service.py` — `StudioService`：项目/角色/行/规则分角/takes/批量任务（内存 OrderedDict + daemon 线程**串行**）/导出/音频路径；`server/deps.py::get_studio_service()` 惰性单例
+  - `errors.py` — `StudioError/NotFound/Conflict/ProviderError`（code 与契约 ErrorCode 同名；端点 `_call` 转 `ContractError`）
+- 表（schema 12）：`studio_projects`、`studio_roles`、`studio_lines`、`studio_takes`、`studio_exports`（DDL 见 `storage/migrations.py::_V12_TABLES`）。
+- API：`src/server/endpoints/studio.py`（router 级 token 鉴权）共 22 路由：项目 CRUD/split、角色 CRUD、行 PATCH/render/takes/select/delete、批量 render + job 查询、export + download、行/take 音频、emotion-tags；契约组 `studio`（`src/server/contracts/models_studio.py`）。
+- 缓存：独立 `cache/studio/`（`CacheManager(file_ext="wav")`），键用 `CacheManager.get_cache_key`，`voice_params` 是语义指纹（不含本地路径/base64）。
+- 前端：`web/src/views/StudioPage.vue` + `components/studio/{StudioRolesPanel,StudioLineList,StudioInspector}.vue` + `stores/studio.ts`（400ms 防抖、乐观 stale、批量轮询）+ `api/studio.ts`；导航 `#/studio`（`app/navigation.ts`）。
+- 关键不变量：
+  1. 行文本为纯文本；`(风格)` 前缀与行内标签在渲染时由参数构造，原文可回显；
+  2. 参数默认值不落存储、不进指纹（只影响输出的语义字段入键；voiceclone 用 `sample_hash` 不用路径）；
+  3. `voicedesign` 模式只发送 `user=音色描述`，强度/指导/语速不发送且不进指纹；
+  4. 锁定行永不被规则分角/切句重排/批量渲染（含导出自动渲染）覆盖；
+  5. 任何失败（MiMo/ffmpeg/校验）都落到行 `failed` + error，不静默产出未处理音频；
+  6. 独立于阅读器：不触碰既有 player/CacheManager/SSE 契约与表。
