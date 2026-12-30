@@ -226,6 +226,8 @@ pending ──render()──► ok ──参数/角色/文本变更──► sta
 
 **默认**：新角色可选预置（M1 立即可用）或「用描述设计样本」（M2 完整流程；M1 可先用 voicedesign 逐句，PoC 后决定是否必须固化样本）。PoC 结论回写本节。
 
+**P0 结论（2026-12-30，`docs/reports/studio/P0_MIMO_POC.md` §2）**：同描述 voicedesign 5 次 F0 中位 225.7–294.8 Hz（CV 9.1%）→ 逐句 voicedesign 会漂移，不能作为长期音色；用其样本的 voiceclone 5 次 F0 CV 3.3% 更稳，但延迟中位 4.7s、长尾 24–36s。**维持「voicedesign 选样 → voiceclone」默认流程**；听测确认同一性前 M1 现状（preset / voicedesign）不变。
+
 ### 5.3 句级半音偏移（`pitch_st`）
 
 - 纯云端 MiMo **没有**数值 pitch 参数 → 用本地后处理实现，保证精确与可验证。
@@ -251,7 +253,7 @@ ratio = 2 ** (pitch_st / 12)
 ```
 - 情绪标签表达：直接列出 `emotion.tags`（如「悲伤、压低」）；无标签时写「自然」。
 - 强度措辞：<0.75「轻微克制」/ 0.75–1.3「正常」/ >1.3「强烈夸张」；自由文本 `emotion.text` 原样优先（用户自定义覆盖模板后半句）。
-- `rate`：`rate=1.0` 不出现在指令；否则换算百分比 `round((rate-1)*100)`，写「语速比平时快/慢 N%」。**PoC ④ 验证**指令对时长的影响；如果误差大，M1 的 rate 改为本地 `atempo=1/rate`（保音高、不改音色；`atempo` 逐级 0.5–2.0 可拆分实现），参数与 `post_rev` 记录。
+- `rate`：`rate=1.0` 不出现在指令；否则换算百分比 `round((rate-1)*100)`，写「语速比平时快/慢 N%」。**P0 ④ 结论（2026-12-30）**：MiMo 指令不可靠——rate=0.8 实测时长比均值 1.642（目标 1.25，偏慢 31%）、rate=1.25 均值 0.864（目标 0.8），且同请求（含 rate=1.0）自带 ±7–15% 漂移；本地 `atempo=rate`（与 rate 同向）误差 ≤0.11%。**改为本地 atempo 实现**（保音高、不改音色；逐级 0.5–2.0 可实现），参数与 `post_rev` 记录；M1 尚未改码（见 §18 待办）。
 - `style_tags`：`emotion.tags` 原样 → `(标签1 标签2)` 前缀；空则不加。
 - 行内标签：`inline_tags` 按 `at` 插入 `assistant` 文本；有效标签建议以官方示例为准（UI 提供快捷按钮：`（叹气）`、`（轻笑）`、`（苦笑）`、`（语速加快）`、`（沉默片刻）`、`（小声）`、`（提高音量）`、`（哽咽）` 等；用户也可输入自定义，服务端只做长度/换行校验）。
 - 语速/音量/停顿/半音均**不**改动用户正文；全部由指令/后处理实现，正文原样可追溯。
@@ -259,7 +261,7 @@ ratio = 2 ** (pitch_st / 12)
 ### 5.5 调用失败与限流
 
 - 单句同步渲染带 3 次重试；结果写 take/缓存（命中不调用）。
-- 批量渲染默认并发 2（设置 `studio_concurrency` 可选 1–4；M1 固定 2 常量即可），遇到 429 退避并降并发；批量任务状态给前端轮询（`GET /api/studio/jobs/{id}`）。
+- 批量渲染默认并发 2（设置 `studio_concurrency` 可选 1–4；M1 实装单线程串行，见 §16），遇到 429 退避并降并发；批量任务状态给前端轮询（`GET /api/studio/jobs/{id}`）。P0 ⑥ 实测 30 句串行 0 失败/0 次 429，延迟 p50 2.25s / p95 4.88s（最长 5.87s）。
 - 每句调用前检查：项目存在、行存在、角色存在/音色完整（preset 需 voice_id；voicedesign 需描述；voiceclone 需 sample 文件且 hash 校验通过）；不满足返回 400 错误信息，不发请求。
 - 费用提示：新建项目/首次批量渲染时 UI 展示「将调用 MiMo 云端合成 N 句」（不估算金额，只提示会消耗额度）。
 
@@ -499,7 +501,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 
 ## 13. 实施任务拆分（建议提交粒度，不承诺排期）
 
-> 状态（2026-12-28）：**M1（S-01…S-11）已完成**，落地事实与验证见 §16/§17；**P0 未执行**（待云端 LLM 配置与 MiMo 额度确认）；M2/M3 未开始。
+> 状态（2026-12-30）：**M1（S-01…S-11）已完成**，落地事实与验证见 §16/§17；**P0 已执行**（批次 B MiMo PoC 完成；批次 A P6-03 真模型已跑但模型质量不足），结果与待办见 §18 及 `docs/reports/studio/P0_MIMO_POC.md`、`docs/reports/refactor/P6_03_REAL_MODEL.md`；M2/M3 未开始。
 
 **P0（验证）**
 - P0-1 批次 A：P6-03 真实模型对照报告与文档回写（§12.1）。
@@ -547,7 +549,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 纯云端依赖 | 无网络/额度耗尽不可用 | 行状态 failed 明确报错；保留原文与参数，恢复后可批量重跑；不做本地降级（用户已选纯云端） |
 | 契约摘要变化 | 发布校验/测试可能失败 | S-09 统一更新；`--check` 必须 exit 0；`CONTRACT_VERSION` 不升 |
 | 与阅读器缓存混淆 | 误清理/误用缓存 | 独立 `cache/studio/` 命名空间与独立 CacheManager 实例；不触碰 `cache/` 根 |
-| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍） |
+| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，见 §18）**：①②③④ 已按实测定案；⑤ 留 M2 决定；主观听测项（情绪/标签/音色同一性）待用户听测。 |
 
 ## 15. 参考
 
@@ -566,10 +568,11 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
   - 迁移：`src/storage/migrations.py`（M1 起 `CURRENT_VERSION=12`，`_migrate_v12` 建 studio_* 五表）
   - 前端导航：`web/src/app/navigation.ts`（M1 起 5 视图：shelf/tasks/studio/settings/reader）
   - 评估遗留：`docs/reports/refactor/P6_03_EXTRACTION_ABLATION.md` §4/§5
+  - P0 结果：`docs/reports/studio/P0_MIMO_POC.md` / `.json`（MiMo 批次 B）、`docs/reports/refactor/P6_03_REAL_MODEL.md` / `.json`（P6-03 批次 A）
 
 ## 16. M1 实现记录（2026-12-28 落地事实）
 
-> 状态：S-01…S-11 完成；P0（真实模型验收批次）未执行（待用户提供云端 LLM 配置与 MiMo 额度确认）。
+> 状态（截至 2026-12-28）：S-01…S-11 完成；P0 随后于 2026-12-30 执行，结果与待办见 §18。
 
 | 项 | 落地 |
 |---|---|
@@ -609,4 +612,32 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 - 环境：Windows 11、Python 3.11、ffmpeg 8.0.1-full（含 rubberband）、Node + 已装 `web/node_modules`。
 - 默认测试不触网：MiMo 请求用 `httpx.MockTransport` 与假客户端覆盖；真实云端调用属 P0 批次（未执行）。
 - 回归基线：原有 657 passed/1 skipped 全绿；4 条硬编码 `schema=11` 的迁移/回退测试改为引用 `CURRENT_VERSION`（现为 12）。
-- git：M1 改动未提交（保留为工作区改动，`git status` 可见）；未改任何已发布产物。
+- git：M1 改动已提交（2026-12-30，3 个提交：`d46d348` 后端/schema/契约、`1b3b6ea` 前端、`3ea8dd3` 文档）；未改任何已发布产物。
+
+## 18. P0 真实模型验收结果（2026-12-30）
+
+> 详细报告与原始数据：`docs/reports/studio/P0_MIMO_POC.md`、`docs/reports/studio/P0_MIMO_POC.json`、`docs/reports/refactor/P6_03_REAL_MODEL.md`、`docs/reports/refactor/P6_03_REAL_MODEL.json`。
+
+### 18.1 批次 B：MiMo TTS PoC（完成）
+
+- 脚本：`scripts/studio/poc_mimo_tts.py`；听测样本 91 个 WAV 在本地 `dist/studio-poc/samples/`（gitignored）；缓存按 `model/user/assistant/voice/replicate` 复用。
+- 调用：最终数据集 81 个样本；累计 130 次真实调用（含修正重复实验口径前的 46 次），0 失败、0 次 429。
+- 关键结果：
+  - P1：voicedesign 同描述 5 次 F0 CV 9.1%（225.7–294.8Hz）；voiceclone（样本=voicedesign r1）F0 CV 3.3%，延迟中位 4.7s、最长 36.3s。
+  - P2：5 情绪 ×3 时长均值 2613–3147ms，同情绪存在漂移（平静 2560/2560/3200）；可区分度待听测。
+  - P3：5 标签 ×3 时长 2240–2400ms vs 基线 2400ms，无可测时长效应；标签泄漏待听测/ASR。
+  - P4：指令 rate 0.8 → 时长比均值 1.642×（目标 1.25×），rate 1.25 → 0.864×（目标 0.8×），且同请求自漂移（rate=1.0 出现 1.0/1.148/1.0）；本地 atempo 误差 ≤0.11% → **rate 改用本地 atempo**。
+  - P5：±2/±4 半音、preserved/shifted 8 变体：时长漂移 ≤8ms，逐帧对齐 F0 比误差 0.33%–1.34%（≤1.5% 目标）→ 指标达标；自然度与 formant 选择待听测。
+  - P6：30/30 成功；耗时 p50 2.25s / p95 4.88s；返回全为 24kHz mono s16；音频时长约 184.6ms/字。
+
+### 18.2 批次 A：P6-03 真模型对照（已执行，未形成收益结论）
+
+- 配置：cloud / `https://api.deepseek.com/chat/completions` / `deepseek-flash`；全本 test-novel-a（100 章、28 条 GT、59 chunks），4 组：基线、`--no-facts`、`--no-events`、`--no-relationships`。
+- 结果：4 组 speaker_accuracy 均 0.053、dialogue_coverage 0.679、scene_accuracy 0.474；chunks_done 59/58/58/57（有 1–2 个 attempt failed，非确定性；JSON 修正重试 2–6 次）；知识行数：关 facts → facts=0，关 events → events=0，关 relationships → relationships=0（开关端到端生效）；基线 relationships 64、facts 92、events 99。
+- 判定：模型归属质量远低于门禁（0.053 vs 0.95），无法区分开关收益；**P6-03「真实模型效果对照」仍未完成**，保留清单/默认不变；需换合格模型复跑（命令与数据见报告）。
+
+### 18.3 P0 后的默认值与待办
+
+- 已定：音色流程维持「voicedesign 选样 → voiceclone」（同一性待听测确认）；rate 改本地 atempo；pitch 保持 rubberband（默认 `formant=preserved`，听测后可切 shifted）；±6 UI 保留、>±4 提示；行硬上限 200 字 + UI 建议 ≤100 字；批量 M1 串行保留（2 并发可接受）。
+- 待用户：按 `P0_MIMO_POC.md` §9 听测 91 个样本并回填评分（情绪可感/稳定性、标签效果与泄漏、音色同一性、atempo/半音自然度）。
+- 待改码（P0 后第一项）：rate 从 MiMo 指令改为本地 atempo（`renderer`/`pitch_shift`/指纹/测试/§4.2 文档同步）；换合格模型复跑 P6-03 四组；M2（voiceclone 样本流程、LLM 标注等）。

@@ -1,0 +1,172 @@
+{
+  "task": "P6-03 真实模型补测（并入 Studio P0 批次 A）",
+  "date": "2026-12-30",
+  "environment": {
+    "platform": "win32",
+    "python": "3.11.4"
+  },
+  "config": {
+    "llm_mode": "cloud",
+    "llm_endpoint": "https://api.deepseek.com/chat/completions",
+    "llm_model": "deepseek-flash",
+    "credential": "应用设置中的 llm_api_key（未记录值）"
+  },
+  "command": "scripts/run_eval.py --no-gate [--no-facts|--no-events|--no-relationships]",
+  "sample": {
+    "book": "tests/fixtures/test_novel_a.py (test-novel-a)",
+    "chars": 11930,
+    "chapters": 100,
+    "ground_truth_dialogues": 28,
+    "total_chunks": 59
+  },
+  "runs": {
+    "baseline": {
+      "metrics": {
+        "book": "<测试小说A>",
+        "chapters": "100",
+        "chunks_done": "59",
+        "characters": "6",
+        "elapsed_sec": "170.0",
+        "speaker_accuracy": "0.053",
+        "character_resolution_accuracy": "0.053",
+        "dialogue_coverage": "0.679",
+        "unknown_speaker_rate": "0.053",
+        "unknown_character_rate": "0.053",
+        "scene_accuracy": "0.474",
+        "validation_failure_rate": "0.000",
+        "matched_dialogues": "19",
+        "total_ground_truth": "28",
+        "gate": "skipped (4 ��δ���)"
+      },
+      "json_retries": 2,
+      "raw_meta": "[raw_meta] exit=0 wall_sec=170.7 args="
+    },
+    "no_facts": {
+      "metrics": {
+        "book": "<测试小说A>",
+        "chapters": "100",
+        "chunks_done": "58",
+        "characters": "6",
+        "elapsed_sec": "161.9",
+        "speaker_accuracy": "0.053",
+        "character_resolution_accuracy": "0.053",
+        "dialogue_coverage": "0.679",
+        "unknown_speaker_rate": "0.053",
+        "unknown_character_rate": "0.053",
+        "scene_accuracy": "0.474",
+        "validation_failure_rate": "0.000",
+        "matched_dialogues": "19",
+        "total_ground_truth": "28",
+        "gate": "skipped (4 ��δ���)"
+      },
+      "json_retries": 3,
+      "raw_meta": "[raw_meta] exit=0 wall_sec=162.9 args=--no-facts"
+    },
+    "no_events": {
+      "metrics": {
+        "book": "<测试小说A>",
+        "chapters": "100",
+        "chunks_done": "58",
+        "characters": "6",
+        "elapsed_sec": "200.7",
+        "speaker_accuracy": "0.053",
+        "character_resolution_accuracy": "0.053",
+        "dialogue_coverage": "0.679",
+        "unknown_speaker_rate": "0.158",
+        "unknown_character_rate": "0.158",
+        "scene_accuracy": "0.474",
+        "validation_failure_rate": "0.000",
+        "matched_dialogues": "19",
+        "total_ground_truth": "28",
+        "gate": "skipped (6 ��δ���)"
+      },
+      "json_retries": 6,
+      "raw_meta": "[raw_meta] exit=0 wall_sec=201.6 args=--no-events"
+    },
+    "no_relationships": {
+      "metrics": {
+        "book": "<测试小说A>",
+        "chapters": "100",
+        "chunks_done": "57",
+        "characters": "6",
+        "elapsed_sec": "172.8",
+        "speaker_accuracy": "0.053",
+        "character_resolution_accuracy": "0.053",
+        "dialogue_coverage": "0.679",
+        "unknown_speaker_rate": "0.053",
+        "unknown_character_rate": "0.053",
+        "scene_accuracy": "0.474",
+        "validation_failure_rate": "0.000",
+        "matched_dialogues": "19",
+        "total_ground_truth": "28",
+        "gate": "skipped (4 ��δ���)"
+      },
+      "json_retries": 3,
+      "raw_meta": "[raw_meta] exit=0 wall_sec=173.5 args=--no-relationships"
+    }
+  },
+  "dbs": {
+    "p6_03_baseline": {
+      "counts": {
+        "chapters": 100,
+        "scenes": 61,
+        "characters": 6,
+        "segments": 948,
+        "relationships": 64,
+        "memory_items": 191,
+        "analysis_results": 59,
+        "analysis_attempts": 59
+      },
+      "memory_by_type": {
+        "event": 99,
+        "fact": 92
+      }
+    },
+    "p6_03_no_facts": {
+      "counts": {
+        "chapters": 100,
+        "scenes": 59,
+        "characters": 6,
+        "segments": 948,
+        "relationships": 48,
+        "memory_items": 95,
+        "analysis_results": 58,
+        "analysis_attempts": 59
+      },
+      "memory_by_type": {
+        "event": 95
+      }
+    },
+    "p6_03_no_events": {
+      "counts": {
+        "chapters": 100,
+        "scenes": 58,
+        "characters": 6,
+        "segments": 948,
+        "relationships": 46,
+        "memory_items": 98,
+        "analysis_results": 58,
+        "analysis_attempts": 59
+      },
+      "memory_by_type": {
+        "fact": 98
+      }
+    },
+    "p6_03_no_relationships": {
+      "counts": {
+        "chapters": 100,
+        "scenes": 59,
+        "characters": 6,
+        "segments": 948,
+        "relationships": 0,
+        "memory_items": 186,
+        "analysis_results": 57,
+        "analysis_attempts": 59
+      },
+      "memory_by_type": {
+        "event": 98,
+        "fact": 88
+      }
+    }
+  }
+}

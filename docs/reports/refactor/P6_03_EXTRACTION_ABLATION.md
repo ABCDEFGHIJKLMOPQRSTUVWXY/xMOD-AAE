@@ -2,6 +2,7 @@
 
 > 任务：`docs/DEVELOPMENT_PLAN.md` §9 P6-03（主责：后端/验证；规模：M；依赖：P5-07、P2-07）。
 > 结论：**逐项开关与消融脚本已交付，三项知识全部保留开启（维持既有默认，本次没有开启任何新项）**；真实模型的效果对照**未验证**——本机可用模型无法满足本项目的输出契约，这一项留作待办，不用它来改动主线默认。
+> 补测（2026-12-30，并入 Studio P0 批次 A）：云端 `deepseek-flash` 全本 4 组已执行，开关端到端生效（关 facts/events/relationships 后对应行数为 0），但模型说话人归属质量过低（4 组 `speaker_accuracy=0.053`、`dialogue_coverage=0.679`）无法区分收益；**P6-03 真实模型收益对照仍未完成**，见 §7 与 `P6_03_REAL_MODEL.md`。
 
 ## 1. 完成条件对照
 
@@ -84,3 +85,12 @@
 | `pytest -q` | 657 passed / 1 skipped（基线 650 + 新增 7 条） |
 | `python scripts/gen_web_contract.py --check` | exit 0，`version=1 digest=03d7d319d25bc801` |
 | Web 端 | 本批未改前端（抽取开关是服务端设置，不进设置页） |
+
+## 7. 真实模型补测（2026-12-30，Studio P0 批次 A）
+
+完整报告与数据：[P6_03_REAL_MODEL.md](P6_03_REAL_MODEL.md)、[P6_03_REAL_MODEL.json](P6_03_REAL_MODEL.json)；清洗日志在 `docs/reports/studio/p0_raw/`。
+
+- 配置：cloud / `https://api.deepseek.com/chat/completions` / `deepseek-flash`；test-novel-a 全本（11,930 字、100 章、28 条 GT、59 chunks）；4 组 `--no-gate`。
+- 指标：4 组 `speaker_accuracy=0.053`、`character_resolution_accuracy=0.053`、`dialogue_coverage=0.679`、`scene_accuracy=0.474`、`validation_failure_rate=0.000`、matched 19/28；关 events 组 unknown_speaker/character_rate=0.158（其余 0.053）。chunks_done 59/58/58/57，analysis_attempts 分别有 0/1/1/2 个 failed；JSON 修正重试 2/3/6/3 次。
+- 知识行数：基线 relationships 64 / fact 92 / event 99；关 facts → fact 0；关 events → event 0；关 relationships → relationships 0。
+- 判定：开关真实端到端生效；但模型对 28 条 GT 只对 19 条、仅 1 条说话人正确（且把大量对白归给李耀/丁铃铛），4 组指标相同。**该模型不能用于判定 facts/events/relationships 的收益；P6-03 真实模型效果对照仍未完成（§5 遗留 1 更新为：已尝试云端，需换合格模型复跑）。**

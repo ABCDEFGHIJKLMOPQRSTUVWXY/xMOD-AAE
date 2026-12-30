@@ -507,11 +507,12 @@ M5 完成：G5-pre（`QT_RETIREMENT_GATE.md`）、G5-post（`P5_07_G5_POST.md`�
 
 ### P6-03 评测高级关系、事件和事实抽取
 
-- 状态：完成（2026-12-11，交付 `docs/reports/refactor/P6_03_EXTRACTION_ABLATION.md`、`P6_03_EXTRACTION_ABLATION.json`；新增用例 7 条）；主责：后端/验证；规模：M；依赖：P5-07、P2-07。
+- 状态：完成（2026-12-11，交付 `docs/reports/refactor/P6_03_EXTRACTION_ABLATION.md`、`P6_03_EXTRACTION_ABLATION.json`；新增用例 7 条）；主责：后端/验证；规模：M；依赖：P5-07、P2-07。**2026-12-30 真实模型补测仍未形成收益对照（见下方落地事实与 `docs/reports/refactor/P6_03_REAL_MODEL.md`）。**
 - 实施：逐项开关做消融对比；只保存有来源且通过发布规则的知识；限制提示词与模型输出开销。
 - 交付：各功能收益/成本表和保留清单。
 - 完成条件：无收益项维持关闭；不引入人物关系图等额外产品范围；不得为完成 P6 改写主线验收标准。
 - 落地事实：新增 `ExtractionFlags` 与设置键 `extract_facts`/`extract_events`/`extract_relationships`（默认全开，关闭时系统提示词只追加禁用指令、解析与发布两层各丢一次）；`plan_config(extraction=...)` 在**默认全开时不写入配置**，既有书籍计划指纹不变，任一禁用组合生成新计划。消融（确定性桩，3 章样本）：系统提示词 1091 字，关一项 +46~+74 字（成本在输出侧）；事实/事件/关系行数与注入去向往开关一致（关 facts → 事实行 0、注入 0；关 events → 事件行 0；关 relationships → 关系行 0、注入 0）。**真实模型效果对照未验证**：本地 `qwen2.5:7b-instruct` 单章 `unknown_speaker_rate=1.0`、`chunks_done=0`，`flint:40b` 超 2 分钟预算，云端未在未确认下调用；故三项均维持既有默认（没有开启任何新项），保留清单与复跑命令写入报告。
+- 真实模型补测（2026-12-30，并入 Studio P0 批次 A，详见 `docs/reports/refactor/P6_03_REAL_MODEL.md`、`P6_03_REAL_MODEL.json`）：cloud `https://api.deepseek.com/chat/completions` / `deepseek-flash`，test-novel-a 全本（100 章 / 28 条 GT / 59 chunks），`--no-gate` 跑基线/`--no-facts`/`--no-events`/`--no-relationships` 4 组，耗时 162–201s。结果：4 组 `speaker_accuracy=0.053`、`character_resolution_accuracy=0.053`、`dialogue_coverage=0.679`、`scene_accuracy=0.474`（模型归属质量过低，4 组对说话人指标不可区分；关 events 组 unknown 率 0.158 触发额外 2 项不达标）；chunks_done 59/58/58/57（analysis_attempts 有 1–2 个 failed，非确定性；JSON 修正重试 2–6 次）；知识行数证实开关端到端生效（关 facts→facts=0、关 events→events=0、关 relationships→relationships=0；基线 64 关系 / 92 事实 / 99 事件）。**结论：P6-03 真实模型效果对照仍未完成（需换合格模型复跑），三项开关维持默认全开不变。**
 
 ## 10. 开发批次、并行安排与提交粒度
 
@@ -643,7 +644,8 @@ P3 包化后补可安装包测试，P5 使用独立虚拟环境验证正式依�
 
 ## 14. Studio：语音合成编辑器（后续增强，M1）
 
-- 状态：**M1 完成**（2026-12-28；方案与落地记录见 `docs/design/TTS_STUDIO_SOLUTION.md` §16，选型调研见 `docs/research/TTS_STUDIO_EVALUATION.md`）；**P0 未执行**（真实模型验收批次：P6-03 真模型对照 + MiMo 编辑器 PoC）；M2/M3 未开始。
+- 状态：**M1 完成**（2026-12-28；提交 `d46d348` 后端/契约、`1b3b6ea` 前端、`3ea8dd3` 文档；方案与落地记录见 `docs/design/TTS_STUDIO_SOLUTION.md` §16，选型调研见 `docs/research/TTS_STUDIO_EVALUATION.md`）；**P0 已执行（2026-12-30）**：批次 B MiMo PoC 完成，批次 A P6-03 真模型已跑但模型质量不足（`speaker_accuracy=0.053`）未形成收益对照；**M2/M3 未开始**。
 - 决策（用户 2026-12-28）：默认引擎纯云端 MiMo；先做独立项目（粘贴剧本）；音调为句级半音偏移（本地 ffmpeg rubberband）；P0 与 P6-03 遗留合并做。
 - M1 落地：schema 12 五张 `studio_*` 表（迁移 v11→v12 幂等）；`src/studio/` 9 模块；`/api/studio/*` 22 路由（契约 `CONTRACT_VERSION` 保持 1，`digest=21dee498242a748f`）；`#/studio` 前端（项目/角色/句子检查器/试听/生成历史/批量渲染/导出）；pytest 新增 9 个 Studio 测试文件与 1 个 fixture 辅助。
-- 与主线关系：不影响 P0–P6 完成状态；P6-03 真实模型对照仍为遗留，已并入 Studio P0 批次。
+- P0 结果（2026-12-30）：见 `docs/reports/studio/P0_MIMO_POC.md`（P1–P6；最终 81 个样本、累计 130 次真实调用，0 失败）与 `docs/reports/refactor/P6_03_REAL_MODEL.md`；定案：rate 改本地 atempo（待改码）、音色维持 voicedesign 选样→voiceclone、pitch 保持 rubberband + ±6 UI、行硬上限 200 + 建议 ≤100 字、批量串行保留；待用户听测 `dist/studio-poc/samples/` 91 个 WAV（主观评分表在报告 §9）。
+- 与主线关系：不影响 P0–P6 完成状态；P6-03 真实模型对照仍为遗留（本次模型不达标，需换合格模型复跑）。

@@ -1,0 +1,19 @@
+# 清洗日志（原 PowerShell 重定向为 UTF-16 且混入 NativeCommandError 噪声；中文进度消息省略）
+[0/0]
+[0/1]
+[1/1]
+book = test-novel-a
+chapters = 1
+chunks_done = 1
+characters = 4
+elapsed_sec = 9.2
+speaker_accuracy = 0.143
+character_resolution_accuracy = 0.143
+dialogue_coverage = 0.700
+unknown_speaker_rate = 0.286
+unknown_character_rate = 0.286
+scene_accuracy = 0.000
+validation_failure_rate = 0.000
+matched_dialogues = 7
+total_ground_truth = 10
+gate = skipped (unmet=6)

@@ -689,6 +689,7 @@ V2 表由 `storage/migrations.py` 建立（`CREATE TABLE IF NOT EXISTS`）：
 - API：`src/server/endpoints/studio.py`（router 级 token 鉴权）共 22 路由：项目 CRUD/split、角色 CRUD、行 PATCH/render/takes/select/delete、批量 render + job 查询、export + download、行/take 音频、emotion-tags；契约组 `studio`（`src/server/contracts/models_studio.py`）。
 - 缓存：独立 `cache/studio/`（`CacheManager(file_ext="wav")`），键用 `CacheManager.get_cache_key`，`voice_params` 是语义指纹（不含本地路径/base64）。
 - 前端：`web/src/views/StudioPage.vue` + `components/studio/{StudioRolesPanel,StudioLineList,StudioInspector}.vue` + `stores/studio.ts`（400ms 防抖、乐观 stale、批量轮询）+ `api/studio.ts`；导航 `#/studio`（`app/navigation.ts`）。
+- P0 PoC 脚本：`scripts/studio/poc_mimo_tts.py`（真实 MiMo 调用 + 按请求/重复序号缓存 + 客观指标 + 听测样本；不入 pytest）；报告 `docs/reports/studio/P0_MIMO_POC.md`/`.json`、`docs/reports/refactor/P6_03_REAL_MODEL.md`/`.json`。
 - 关键不变量：
   1. 行文本为纯文本；`(风格)` 前缀与行内标签在渲染时由参数构造，原文可回显；
   2. 参数默认值不落存储、不进指纹（只影响输出的语义字段入键；voiceclone 用 `sample_hash` 不用路径）；
