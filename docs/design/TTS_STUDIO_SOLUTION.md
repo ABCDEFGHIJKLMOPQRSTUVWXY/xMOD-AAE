@@ -222,7 +222,7 @@ pending ──render()──► ok ──参数/角色/文本变更──► sta
 
 **默认**：新角色可选预置（M1 立即可用）或「用描述设计样本」（M2 完整流程；M1 可先用 voicedesign 逐句，PoC 后决定是否必须固化样本）。PoC 结论回写本节。
 
-**P0 结论（2026-12-30，`docs/reports/studio/P0_MIMO_POC.md` §2）**：同描述 voicedesign 5 次 F0 中位 225.7–294.8 Hz（CV 9.1%）→ 逐句 voicedesign 会漂移，不能作为长期音色；用其样本的 voiceclone 5 次 F0 CV 3.3% 更稳，但延迟中位 4.7s、长尾 24–36s。**维持「voicedesign 选样 → voiceclone」默认流程**；听测确认同一性前 M1 现状（preset / voicedesign）不变。
+**P0 结论（2026-12-30，`docs/reports/studio/P0_MIMO_POC.md` §2/§9）**：同描述 voicedesign 5 次 F0 中位 225.7–294.8 Hz（CV 9.1%）→ 逐句 voicedesign 会漂移，不能作为长期音色；用其样本的 voiceclone 5 次 F0 CV 3.3% 更稳，但延迟中位 4.7s、长尾 24–36s。**听测确认**：同一性 voiceclone **5/5** vs voicedesign **2/5**（用户备注「voicedesign 的 5 组听起来都不一样」）→ **确认「voicedesign 选样 → voiceclone」默认流程**；M1 现状（preset / voicedesign）保持到 M2 样本流程上线。
 
 ### 5.3 句级半音偏移（`pitch_st`）
 
@@ -232,11 +232,11 @@ pending ──render()──► ok ──参数/角色/文本变更──► sta
 ffmpeg -hide_banner -y -i in.wav -af "rubberband=pitch=<ratio>:tempo=1:formant=preserved:pitchq=quality" -c:a pcm_s16le out.wav
 ratio = 2 ** (pitch_st / 12)
 ```
-  已确认本机 ffmpeg 8.0.1-full 含 `rubberband` 滤镜，选项含 `pitch/tempo/formant/pitchq`。`formant` 默认 `shifted`，方案取 `preserved` 以保持角色音色（PoC ⑤ 听测确认；若 PoC 认为 shifted 更自然再改）。
-- 边界：`|pitch_st| > 4` 在 UI 提示可能失真；> 6 不建议；服务端仍允许到 ±12。`pitch_st == 0` 完全跳过后处理（缓存键中的 `pitch_st` 仍可为 0，音频与不加处理相同，`post_rev` 规则保证一致）。
-- 顺序：MiMo WAV → 音量增益（`volume=<dB>dB`）→ 音高偏移（rubberband）→（可选）统一采样率 24 kHz mono 16-bit 写缓存。`volume_db==0` 也跳过。
+  已确认本机 ffmpeg 8.0.1-full 含 `rubberband` 滤镜，选项含 `pitch/tempo/formant/pitchq`。`formant` 默认 `shifted`，方案取 `preserved` 以保持角色音色（**P0 ⑤ 听测：preserved/shifted 均评 `both_bad`、无偏好 → 保持 `preserved` 默认**）。
+- 边界：当前 UI 限 ±6 并在 `|pitch_st| > 4` 提示；服务端仍允许 ±12。**P0 ⑤ 听测（2026-12-30）**：±2 自然度仅 2–3/5、±4 为 1–2/5 且判「不可接受」；建议 UI 缩至 ±2（听测页 `shrink` 选项文案为缩小到 ±4，与 `accept_pm4=no` 冲突，待确认后再改码）。`pitch_st == 0` 完全跳过后处理（`pitch_st` 仍入指纹，音频与不处理相同）。
+- 顺序：MiMo WAV → 音量增益（`volume=<dB>dB`）→ 音高偏移（rubberband）→ 语速（`atempo=<rate>`，§19）→ 统一采样率 24 kHz mono 16-bit 写缓存。默认（0/0/1.0）跳过。
 - 失败策略：ffmpeg 非零退出/输出为空 → 该句渲染失败（`failed`，error 记录 stderr 末尾 800 字符），不产出未移调音频。
-- 验证（PoC ⑤ / 单测）：时长变化 ≤ 20 ms；F0 中位数比 ≈ `2^(st/12)`（±1.5%）；±2/±4 st 听测自然度 ≥ 4/5；无爆音。
+- 验证（PoC ⑤ / 单测）：时长变化 ≤ 20 ms；F0 中位数比 ≈ `2^(st/12)`（±1.5%）→ 客观达标（误差 0.33%–1.34%）；**听测自然度 ≥4/5 未达标**（±2 2–3 分、±4 1–2 分，见 §18.4）。
 - 注意：半音偏移是**整句**统一移调，不是句内曲线（用户已确认）。
 
 ### 5.4 情绪/语速/标签 → MiMo 文本的映射
@@ -253,6 +253,7 @@ ratio = 2 ** (pitch_st / 12)
 - `style_tags`：`emotion.tags` 原样 → `(标签1 标签2)` 前缀；空则不加。
 - 行内标签：`inline_tags` 按 `at` 插入 `assistant` 文本；有效标签建议以官方示例为准（UI 提供快捷按钮：`（叹气）`、`（轻笑）`、`（苦笑）`、`（语速加快）`、`（沉默片刻）`、`（小声）`、`（提高音量）`、`（哽咽）` 等；用户也可输入自定义，服务端只做长度/换行校验）。
 - 语速/音量/停顿/半音均**不**改动用户正文；全部由指令/后处理实现，正文原样可追溯。
+- **P0 听测（2026-12-30，§18.4）**：5 情绪可分辨仅 1/5（用户：基本都像平静；稳定性 3–4、轻微音色漂移）→ 现有「标签 + 指令」情绪控制力弱、不达标；行内标签文字泄漏 0/15（达标），但可听效果均值 2.0（叹气1/轻笑3/苦笑2/语速加快3/沉默片刻1）→ 仅弱提示。M2 需重做情绪提示/词表并复测；UI 不宣称强情绪控制。
 
 ### 5.5 调用失败与限流
 
@@ -545,7 +546,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 纯云端依赖 | 无网络/额度耗尽不可用 | 行状态 failed 明确报错；保留原文与参数，恢复后可批量重跑；不做本地降级（用户已选纯云端） |
 | 契约摘要变化 | 发布校验/测试可能失败 | S-09 统一更新；`--check` 必须 exit 0；`CONTRACT_VERSION` 不升 |
 | 与阅读器缓存混淆 | 误清理/误用缓存 | 独立 `cache/studio/` 命名空间与独立 CacheManager 实例；不触碰 `cache/` 根 |
-| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，见 §18）**：①②③④ 已按实测定案；⑤ 留 M2 决定；主观听测项（情绪/标签/音色同一性）待用户听测。 |
+| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，含听测回填 §18.4）**：① voiceclone 默认已确认（5/5 vs 2/5）；② atempo 已改码（听感偏好指令但指令不稳，保留 atempo 默认）；③ preserved 默认；UI 上限建议 ±2 待确认（当前 ±6）；④ 行上限 200 + 建议≤100，批量串行；⑤ 留 M2；情绪/标签听测不达标，M2 改进。 |
 
 ## 15. 参考
 
@@ -632,11 +633,22 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 - 结果：4 组 speaker_accuracy 均 0.053、dialogue_coverage 0.679、scene_accuracy 0.474；chunks_done 59/58/58/57（有 1–2 个 attempt failed，非确定性；JSON 修正重试 2–6 次）；知识行数：关 facts → facts=0，关 events → events=0，关 relationships → relationships=0（开关端到端生效）；基线 relationships 64、facts 92、events 99。
 - 判定：模型归属质量远低于门禁（0.053 vs 0.95），无法区分开关收益；**P6-03「真实模型效果对照」仍未完成**，保留清单/默认不变；需换合格模型复跑（命令与数据见报告）。
 
-### 18.3 P0 后的默认值与待办
+### 18.3 P0 后的默认值与待办（2026-12-30 听测回填后）
 
-- 已定：音色流程维持「voicedesign 选样 → voiceclone」（同一性待听测确认）；rate 改本地 atempo；pitch 保持 rubberband（默认 `formant=preserved`，听测后可切 shifted）；±6 UI 保留、>±4 提示；行硬上限 200 字 + UI 建议 ≤100 字；批量 M1 串行保留（2 并发可接受）。
-- 待用户：按 `P0_MIMO_POC.md` §9 听测 91 个样本并回填评分（情绪可感/稳定性、标签效果与泄漏、音色同一性、atempo/半音自然度）。
-- 待改码：~~rate 从 MiMo 指令改为本地 atempo~~ **已于 2026-12-30 完成（见 §19）**；剩余：换合格模型复跑 P6-03 四组；M2（voiceclone 样本流程、LLM 标注等）。
+- 音色：**确认默认流程「voicedesign 选样 → voiceclone」**；听测同一性 voiceclone 5/5、voicedesign 2/5（用户：5 次都不一样）。M2 实现样本流程。
+- 情绪/行内标签：**听测不达标**——5 情绪可分辨仅 1/5（基本都像平静；稳定性 3–4、轻微音色漂移）；标签文字泄漏 0/15（达标）但可听效果均值 2.0（叹气1/轻笑3/苦笑2/语速加快3/沉默片刻1）。现实现只作弱提示、不宣称强情绪控制；M2 重做/复测（更强提示、情绪化样本文本、精简弱标签、必要时 ASR 检查）。
+- 语速：**保留本地 atempo 默认**（已改码，§19；时长精确；听测自然度 3–4/5 可接受）。听测更偏好指令自然度（4/5、5/5），但指令时长误差大且出现吞字/读错（`p4_instr_1_25_r3.wav`）→ 记为可选「自然优先」模式候选（M2 评估，不改变当前默认）。
+- 半音：formant preserved/shifted 听测无偏好（both_bad），保持 `preserved` 默认；±2 自然度 2–3/5、±4 1–2/5，±4 不可接受（用户：4 档开始就不可接受）→ 自然度目标 ≥4/5 未达标。当前 UI 仍 ±6 + >±4 提示，**建议缩至 ±2**（听测页 `shrink` 选项文案为缩小到 ±4，与 `accept_pm4=no` 冲突，待确认后改码）。
+- 其余：行硬上限 200 字 + UI 建议 ≤100 字；批量 M1 串行保留（2 并发可接受）。
+- 待办：确认半音 UI 范围（±2 / ±4 / 维持 ±6）；换合格模型复跑 P6-03 四组；M2：voiceclone 样本流程、情绪/标签改进与复测、自然优先语速可选、LLM 标注等。
+
+### 18.4 听测回填（2026-12-30，原始 `docs/reports/studio/listening_scores.json`）
+
+- **P1** 同一人：voicedesign **2/5**，voiceclone **5/5**，偏好 voiceclone；备注「voicedesign的5组听起来都不一样」。
+- **P2** 情绪（可辨识/稳定）：平静 4/4、悲伤 1/4、愤怒 2/3、温柔 3/4、耳语 3/3；可明确分辨 **1/5**；音色漂移 slight；备注「基本上听起来都是平静的情绪」。
+- **P3** 标签（可听效果/文字是否念出）：叹气 1/no、轻笑 3/no、苦笑 2/no、语速加快 3/no、沉默片刻 1/no；文字泄漏 **0/15**。
+- **P4** 语速自然度（指令/atempo）：0.8 → **4/3**（偏好指令）；1.25 → **5/4**（偏好指令）；备注「p4_instr_1_25_r3.wav有问题，吞字和读错字」。
+- **P5** 半音自然度（preserved/shifted）：−4 3/3、−2 3/3、+2 2/2、+4 2/1；formant 偏好 **both_bad**；±4 可接受？**no**；UI ±6 选择 **shrink**；备注「4档开始就感觉不可接受了」。
 
 ## 19. P0 后代码变更：rate 改为本地 atempo（2026-12-30）
 
