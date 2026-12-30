@@ -8,9 +8,11 @@
 import { defineStore } from 'pinia'
 import { studioApi } from '../api/studio'
 import type {
+  StudioCacheClearResult,
   StudioEmotionTagGroup,
   StudioExport,
   StudioJob,
+  StudioLabelResult,
   StudioLine,
   StudioLineParams,
   StudioProjectDetail,
@@ -18,6 +20,7 @@ import type {
   StudioRole,
   StudioRoleCreateBody,
   StudioRolePatchBody,
+  StudioSample,
   StudioTake,
 } from '../api/types'
 
@@ -29,6 +32,7 @@ const TERMINAL_JOB_STATES: ReadonlySet<StudioJob['status']> = new Set([
   'done',
   'part',
   'failed',
+  'cancelled',
 ])
 
 let pendingPatch: { lineId: string; params: StudioLineParams } | null = null
@@ -63,9 +67,15 @@ interface StudioState {
   loading: boolean
   busy: boolean
   saving: boolean
+  labeling: boolean
   job: StudioJob | null
   exportResult: StudioExport | null
   lastSaveError: string | null
+  labelResult: StudioLabelResult | null
+  roleSamples: Record<string, StudioSample[]>
+  sampleBusyRoleId: string | null
+  clearingCache: boolean
+  cacheResult: StudioCacheClearResult | null
 }
 
 export const useStudioStore = defineStore('studio', {
@@ -79,9 +89,15 @@ export const useStudioStore = defineStore('studio', {
     loading: false,
     busy: false,
     saving: false,
+    labeling: false,
     job: null,
     exportResult: null,
     lastSaveError: null,
+    labelResult: null,
+    roleSamples: {},
+    sampleBusyRoleId: null,
+    clearingCache: false,
+    cacheResult: null,
   }),
 
   getters: {
@@ -139,6 +155,9 @@ export const useStudioStore = defineStore('studio', {
       this.job = null
       this.exportResult = null
       this.lastSaveError = null
+      this.labelResult = null
+      this.roleSamples = {}
+      this.sampleBusyRoleId = null
       await this.loadProjects()
       if (this.selectedLineId) await this.loadTakes(this.selectedLineId)
       return detail
@@ -155,6 +174,9 @@ export const useStudioStore = defineStore('studio', {
         this.job = null
         this.exportResult = null
         this.lastSaveError = null
+        this.labelResult = null
+        this.roleSamples = {}
+        this.sampleBusyRoleId = null
         if (this.selectedLineId) await this.loadTakes(this.selectedLineId)
         return detail
       } finally {
@@ -171,6 +193,9 @@ export const useStudioStore = defineStore('studio', {
       this.job = null
       this.exportResult = null
       this.lastSaveError = null
+      this.labelResult = null
+      this.roleSamples = {}
+      this.sampleBusyRoleId = null
     },
 
     async deleteProject(projectId: string): Promise<void> {
@@ -306,6 +331,14 @@ export const useStudioStore = defineStore('studio', {
       return this.job
     },
 
+    /** 请求取消当前批量任务（进行中的当前句会跑完，之后停止）。 */
+    async cancelJob(): Promise<StudioJob | null> {
+      if (!this.job) return null
+      const job = await studioApi.cancelJob(this.job.jobId)
+      this.job = job
+      return job
+    },
+
     async pollJob(jobId: string): Promise<void> {
       for (let attempt = 0; attempt < JOB_POLL_MAX_ATTEMPTS; attempt += 1) {
         const job = await studioApi.getJob(jobId)
@@ -323,7 +356,7 @@ export const useStudioStore = defineStore('studio', {
       if (this.selectedLineId) await this.loadTakes(this.selectedLineId)
     },
 
-    async exportProject(format: 'mp3' | 'wav'): Promise<StudioExport> {
+    async exportProject(format: 'mp3' | 'wav', autoRender = true): Promise<StudioExport> {
       if (!this.project) throw new Error('没有打开的项目')
       const saved = await this.flushPendingSave()
       if (!saved) throw new Error(this.lastSaveError || '保存参数失败')
@@ -331,13 +364,93 @@ export const useStudioStore = defineStore('studio', {
       try {
         const result = await studioApi.exportProject(this.project.id, {
           format,
-          autoRender: true,
+          autoRender,
         })
         this.exportResult = result
         await this.refreshProject()
         return result
       } finally {
         this.busy = false
+      }
+    },
+
+    async labelProject(lineIds?: string[] | null): Promise<StudioLabelResult> {
+      if (!this.project) throw new Error('没有打开的项目')
+      const saved = await this.flushPendingSave()
+      if (!saved) throw new Error(this.lastSaveError || '保存参数失败')
+      this.labeling = true
+      try {
+        const result = await studioApi.labelProject(
+          this.project.id,
+          lineIds ? { lineIds } : {},
+        )
+        this.labelResult = result
+        await this.refreshProject()
+        return result
+      } finally {
+        this.labeling = false
+      }
+    },
+
+    async generateRoleSamples(
+      roleId: string,
+      payload: { count?: number; text?: string } = {},
+    ): Promise<StudioSample[]> {
+      this.sampleBusyRoleId = roleId
+      try {
+        const response = await studioApi.designRoleSamples(roleId, payload)
+        this.roleSamples = { ...this.roleSamples, [roleId]: response.samples }
+        return response.samples
+      } finally {
+        this.sampleBusyRoleId = null
+      }
+    },
+
+    async uploadRoleSample(
+      roleId: string,
+      dataBase64: string,
+      filename = '',
+    ): Promise<StudioSample> {
+      this.sampleBusyRoleId = roleId
+      try {
+        const sample = await studioApi.uploadRoleSample(roleId, {
+          dataBase64,
+          filename,
+        })
+        const previous = this.roleSamples[roleId] ?? []
+        this.roleSamples = {
+          ...this.roleSamples,
+          [roleId]: [...previous, sample],
+        }
+        return sample
+      } finally {
+        this.sampleBusyRoleId = null
+      }
+    },
+
+    async selectRoleSample(roleId: string, sampleId: string): Promise<StudioRole> {
+      this.sampleBusyRoleId = roleId
+      try {
+        const role = await studioApi.selectRoleSample(roleId, { sampleId })
+        const remaining = (this.roleSamples[roleId] ?? []).filter(
+          (sample) => sample.sampleId !== sampleId,
+        )
+        this.roleSamples = { ...this.roleSamples, [roleId]: remaining }
+        await this.refreshProject()
+        return role
+      } finally {
+        this.sampleBusyRoleId = null
+      }
+    },
+
+    async clearCache(): Promise<StudioCacheClearResult> {
+      this.clearingCache = true
+      try {
+        const result = await studioApi.clearCache()
+        this.cacheResult = result
+        return result
+      } finally {
+        this.clearingCache = false
       }
     },
 

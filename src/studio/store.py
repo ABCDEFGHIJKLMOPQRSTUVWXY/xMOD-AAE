@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Studio 存储层：studio_* 五张表的读写（schema 12）。
+"""Studio 存储层：studio_* 五张表的读写（schema 13）。
 
 只做 SQL 与事务；业务校验与编排在 ``studio.service``。连接复用
 ``storage.connection``（与 CharacterStore / AnalysisRepository 共享同一个库与
@@ -23,6 +23,7 @@ _ROLE_FIELDS = (
     "voice_description",
     "sample_path",
     "sample_hash",
+    "source",
     "locked",
 )
 _LINE_FIELDS = (
@@ -30,6 +31,7 @@ _LINE_FIELDS = (
     "kind",
     "text",
     "role_id",
+    "role_source",
     "params_json",
     "locked",
     "status",
@@ -114,8 +116,8 @@ class StudioStore(TransactionalStorage):
         conn = self._connect()
         conn.execute(
             "INSERT INTO studio_roles (id, project_id, name, alias, color, voice_mode, "
-            "driver_id, voice_id, voice_description, sample_path, sample_hash, locked) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "driver_id, voice_id, voice_description, sample_path, sample_hash, source, locked) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 role["id"],
                 role["project_id"],
@@ -128,6 +130,7 @@ class StudioStore(TransactionalStorage):
                 role.get("voice_description", ""),
                 role.get("sample_path", ""),
                 role.get("sample_hash", ""),
+                role.get("source") or "user",
                 1 if role.get("locked") else 0,
             ),
         )
@@ -185,8 +188,8 @@ class StudioStore(TransactionalStorage):
         for row in rows:
             conn.execute(
                 "INSERT INTO studio_lines (id, project_id, idx, kind, text, role_id, "
-                "params_json, locked, status, audio_key, duration_ms, error) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "role_source, params_json, locked, status, audio_key, duration_ms, error) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     row["id"],
                     row["project_id"],
@@ -194,6 +197,7 @@ class StudioStore(TransactionalStorage):
                     row.get("kind", "narration"),
                     row.get("text", ""),
                     row.get("role_id"),
+                    row.get("role_source", ""),
                     row.get("params_json", "{}"),
                     1 if row.get("locked") else 0,
                     row.get("status", "pending"),

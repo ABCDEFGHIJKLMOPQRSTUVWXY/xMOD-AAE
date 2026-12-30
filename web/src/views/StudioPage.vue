@@ -25,11 +25,23 @@ const project = computed(() => studio.project)
 const selectedLine = computed(() => studio.selectedLine)
 const narratorRoleId = computed(() => studio.project?.narratorRoleId ?? '')
 const exportFormat = ref<'mp3' | 'wav'>('mp3')
+const exportAutoRender = ref(true)
 const rendering = ref(false)
 const creating = ref(false)
 const newTitle = ref('')
 const newText = ref('')
+const labelMessage = ref('')
+const cacheMessage = ref('')
 let audio: HTMLAudioElement | null = null
+
+const timelineFileName = computed(() =>
+  studio.exportResult ? `timeline-${studio.exportResult.exportId}.json` : 'timeline.json',
+)
+const timelineHref = computed(() => {
+  if (!studio.exportResult) return '#'
+  const json = JSON.stringify(studio.exportResult.timeline, null, 2)
+  return `data:application/json;charset=utf-8,${encodeURIComponent(json)}`
+})
 
 async function guard<T>(action: () => Promise<T>, context: string): Promise<T | null> {
   try {
@@ -161,6 +173,13 @@ async function onRenderProject(): Promise<void> {
   rendering.value = true
   try {
     const job = await studio.renderProject()
+    if (job.status === 'cancelled') {
+      ui.notify(
+        'warning',
+        `已取消批量渲染：完成 ${job.done}/${job.total} 句，失败 ${job.failed} 句`,
+      )
+      return
+    }
     const level = job.failed > 0 ? 'warning' : 'success'
     ui.notify(level, `渲染完成：成功 ${job.done} 句，失败 ${job.failed} 句`)
   } catch (error) {
@@ -170,9 +189,71 @@ async function onRenderProject(): Promise<void> {
   }
 }
 
+async function onCancelRender(): Promise<void> {
+  await guard(async () => {
+    await studio.cancelJob()
+    ui.notify('warning', '已请求取消，当前句完成后停止')
+  }, '取消渲染失败')
+}
+
+async function onLabelProject(): Promise<void> {
+  if (studio.labeling || !studio.project) return
+  await guard(async () => {
+    const result = await studio.labelProject()
+    const parts = [`AI 标注完成：更新 ${result.updated} 句`]
+    if (result.createdRoles.length) {
+      parts.push(
+        `新建角色 ${result.createdRoles.length} 个（${result.createdRoles
+          .map((role) => role.name)
+          .join('、')}）`,
+      )
+    }
+    if (result.failed.length) parts.push(`失败 ${result.failed.length} 条`)
+    if (result.skippedLocked) parts.push(`跳过锁定 ${result.skippedLocked} 句`)
+    labelMessage.value = parts.join('，')
+    ui.notify(result.failed.length ? 'warning' : 'success', labelMessage.value)
+  }, 'AI 标注失败')
+}
+
+async function onDesignSamples(roleId: string, text: string): Promise<void> {
+  await guard(async () => {
+    const samples = await studio.generateRoleSamples(roleId, { count: 3, text })
+    ui.notify('success', `已生成 ${samples.length} 个试听样本，试听后选择固化`)
+  }, '生成试听样本失败')
+}
+
+async function onUploadSample(
+  roleId: string,
+  dataBase64: string,
+  filename: string,
+): Promise<void> {
+  await guard(async () => {
+    await studio.uploadRoleSample(roleId, dataBase64, filename)
+    ui.notify('success', '样本已上传，可在列表中试听后选用')
+  }, '上传样本失败')
+}
+
+async function onSelectSample(roleId: string, sampleId: string): Promise<void> {
+  await guard(async () => {
+    await studio.selectRoleSample(roleId, sampleId)
+    ui.notify('success', '已固化克隆音色；绑定该角色的句子已标为过期')
+  }, '选用样本失败')
+}
+
+async function onClearCache(): Promise<void> {
+  if (studio.clearingCache) return
+  await guard(async () => {
+    const result = await studio.clearCache()
+    cacheMessage.value = `已清理 ${result.removedFiles} 个缓存文件，释放 ${(
+      result.freedBytes / 1024
+    ).toFixed(1)} KB`
+    ui.notify('success', cacheMessage.value)
+  }, '清理缓存失败')
+}
+
 async function onExport(): Promise<void> {
   await guard(async () => {
-    const result = await studio.exportProject(exportFormat.value)
+    const result = await studio.exportProject(exportFormat.value, exportAutoRender.value)
     ui.notify('success', `已导出 ${result.lineCount} 句（${formatDuration(result.durationMs)}）`)
   }, '导出失败')
 }
@@ -216,10 +297,20 @@ onBeforeUnmount(() => {
     <template v-if="!project">
       <header class="page-header">
         <h1>配音工作台</h1>
+        <button
+          id="clear-cache"
+          type="button"
+          :disabled="studio.clearingCache"
+          title="删除 cache/studio 缓存的 wav（不会删除已导出文件与样本）；可随时重新生成"
+          @click="onClearCache"
+        >
+          {{ studio.clearingCache ? '清理中…' : '清理合成缓存' }}
+        </button>
         <button type="button" :disabled="studio.loading" @click="studio.loadProjects()">
           刷新
         </button>
       </header>
+      <p v-if="cacheMessage" id="cache-result" class="hint">{{ cacheMessage }}</p>
 
       <StateView
         v-if="studio.loading"
@@ -276,6 +367,15 @@ onBeforeUnmount(() => {
         <span class="hint">MiMo 云端合成</span>
         <span class="spacer" />
         <button
+          id="label-project"
+          type="button"
+          :disabled="rendering || studio.busy || studio.labeling || project.lines.length === 0"
+          title="调用已配置的 LLM 为未锁定句子标注角色与情绪（人工指定角色与锁定行受保护；会产生一次 LLM 调用费用）"
+          @click="onLabelProject"
+        >
+          {{ studio.labeling ? 'AI 标注中…' : 'AI 分角色标情绪' }}
+        </button>
+        <button
           id="render-project"
           type="button"
           :disabled="rendering || studio.busy || studio.renderableCount === 0"
@@ -288,6 +388,19 @@ onBeforeUnmount(() => {
               : `渲染未生成/过期 (${studio.renderableCount})`
           }}
         </button>
+        <button
+          v-if="rendering"
+          id="cancel-render"
+          type="button"
+          title="当前句完成后停止批量渲染"
+          @click="onCancelRender"
+        >
+          取消渲染
+        </button>
+        <label class="inline-check" title="未生成或过期的句子先自动渲染；关闭后遇到缺失/冲突会报错">
+          <input id="export-auto-render" v-model="exportAutoRender" type="checkbox" :disabled="studio.busy" />
+          自动生成
+        </label>
         <select id="export-format" v-model="exportFormat" :disabled="studio.busy" aria-label="导出格式">
           <option value="mp3">MP3</option>
           <option value="wav">WAV</option>
@@ -304,7 +417,27 @@ onBeforeUnmount(() => {
         >
           下载导出（{{ formatDuration(studio.exportResult.durationMs) }}）
         </a>
+        <a
+          v-if="studio.exportResult"
+          id="export-srt"
+          class="download"
+          :href="withToken(studio.exportResult.srtUrl)"
+          :download="`${studio.exportResult.exportId}.srt`"
+        >
+          下载 SRT
+        </a>
+        <a
+          v-if="studio.exportResult"
+          id="export-timeline"
+          class="download"
+          :href="timelineHref"
+          :download="timelineFileName"
+        >
+          时间轴 JSON
+        </a>
       </header>
+
+      <p v-if="labelMessage" id="label-result" class="hint">{{ labelMessage }}</p>
 
       <div v-if="studio.job && studio.job.failed > 0" class="job-errors">
         渲染失败 {{ studio.job.failed }} 句：
@@ -318,9 +451,15 @@ onBeforeUnmount(() => {
           :roles="project.roles"
           :narrator-role-id="narratorRoleId"
           :busy="studio.busy"
+          :samples-by-role="studio.roleSamples"
+          :sample-busy-role="studio.sampleBusyRoleId"
           @create="onCreateRole"
           @update="onUpdateRole"
           @remove="onRemoveRole"
+          @design-samples="onDesignSamples"
+          @upload-sample="onUploadSample"
+          @select-sample="onSelectSample"
+          @play-sample="playUrl"
         />
 
         <section class="lines-pane" aria-label="句子">
@@ -515,6 +654,13 @@ onBeforeUnmount(() => {
 .download {
   font-size: 13px;
   color: var(--accent);
+}
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .job-errors {
   font-size: 12px;

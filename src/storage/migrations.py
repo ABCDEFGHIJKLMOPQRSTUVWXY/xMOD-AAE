@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
-CURRENT_VERSION = 12
+CURRENT_VERSION = 13
 
 # 依赖顺序：books → chapters → scenes → characters → segments →
 # character_aliases → character_states → relationships → narrative_states →
@@ -699,6 +699,8 @@ def migrate(conn: sqlite3.Connection) -> int:
         _migrate_v11(conn)
     if version < 12:
         _migrate_v12(conn)
+    if version < 13:
+        _migrate_v13(conn)
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -728,6 +730,30 @@ def _migrate_v12(conn: sqlite3.Connection) -> int:
     """语音合成编辑器 Studio 独立项目表（M1）。"""
     conn.executescript(_V12_TABLES)
     conn.execute("PRAGMA user_version = 12")
+    conn.commit()
+
+
+def _migrate_v13(conn: sqlite3.Connection) -> int:
+    """Studio M2：角色来源（user/llm）与行角色归属来源（''/rule/manual/llm）。"""
+    _ensure_column(
+        conn,
+        "studio_roles",
+        "source",
+        "ALTER TABLE studio_roles ADD COLUMN source TEXT NOT NULL DEFAULT 'user'",
+    )
+    _ensure_column(
+        conn,
+        "studio_lines",
+        "role_source",
+        "ALTER TABLE studio_lines ADD COLUMN role_source TEXT NOT NULL DEFAULT ''",
+    )
+    # 存量行：已有 role_id 的都是规则/历史人工绑定，统一视为 rule（不阻塞 LLM
+    # 重新标注，rollback=-1 退回时保留列值）；无 role_id 保持空串。
+    conn.execute(
+        "UPDATE studio_lines SET role_source = 'rule' "
+        "WHERE role_id IS NOT NULL AND role_source = ''"
+    )
+    conn.execute("PRAGMA user_version = 13")
     conn.commit()
 
 

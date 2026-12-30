@@ -18,7 +18,13 @@ const api = vi.hoisted(() => ({
   deleteTake: vi.fn(),
   renderProject: vi.fn(),
   getJob: vi.fn(),
+  cancelJob: vi.fn(),
   exportProject: vi.fn(),
+  labelProject: vi.fn(),
+  designRoleSamples: vi.fn(),
+  uploadRoleSample: vi.fn(),
+  selectRoleSample: vi.fn(),
+  clearCache: vi.fn(),
   emotionTags: vi.fn(),
 }))
 
@@ -309,6 +315,7 @@ describe('studio store 渲染/历史/导出', () => {
       format: 'wav' as const,
       fileName: 'e1.wav',
       downloadUrl: '/api/studio/exports/e1/download',
+      srtUrl: '/api/studio/exports/e1/srt',
       durationMs: 500,
       lineCount: 1,
       createdAt: '',
@@ -354,5 +361,139 @@ describe('studio store 渲染/历史/导出', () => {
     api.patchLine.mockResolvedValueOnce(line({ locked: true }))
     await store.toggleLock('l1')
     expect(api.patchLine).toHaveBeenLastCalledWith('l1', { locked: true })
+  })
+})
+
+describe('studio store M2（标注/样本/取消/缓存）', () => {
+  it('labels the project, stores the result and refreshes the detail', async () => {
+    const store = await openWith()
+    const llmRole = role({ id: 'r-ai', name: 'AI 角色', source: 'llm' })
+    const labelResult = {
+      updated: 1,
+      createdRoles: [llmRole],
+      failed: [{ lineId: 'missing', reason: '不存在' }],
+      skippedLocked: 2,
+    }
+    api.labelProject.mockResolvedValueOnce(labelResult)
+    const refreshed = detail({
+      roles: [role(), llmRole],
+      lines: [line({ roleId: 'r-ai', roleSource: 'llm' })],
+    })
+    api.getProject.mockResolvedValueOnce(refreshed)
+    const result = await store.labelProject()
+    expect(api.labelProject).toHaveBeenCalledWith('p1', {})
+    expect(result).toEqual(labelResult)
+    expect(store.labelResult).toEqual(labelResult)
+    expect(store.project?.lines[0].roleSource).toBe('llm')
+    expect(store.labeling).toBe(false)
+
+    api.labelProject.mockResolvedValueOnce({ ...labelResult, updated: 0 })
+    api.getProject.mockResolvedValueOnce(refreshed)
+    await store.labelProject(['l1'])
+    expect(api.labelProject).toHaveBeenLastCalledWith('p1', { lineIds: ['l1'] })
+  })
+
+  it('generates, uploads, dedupes and selects role samples', async () => {
+    const store = await openWith()
+    const sample = {
+      sampleId: 's1',
+      audioUrl: '/api/studio/samples/s1/audio',
+      durationMs: 5000,
+    }
+    const sample2 = {
+      sampleId: 's2',
+      audioUrl: '/api/studio/samples/s2/audio',
+      durationMs: 6000,
+    }
+    api.designRoleSamples.mockResolvedValueOnce({ roleId: 'r-li', samples: [sample] })
+    const generated = await store.generateRoleSamples('r-li', { count: 2, text: '试音。' })
+    expect(api.designRoleSamples).toHaveBeenCalledWith('r-li', { count: 2, text: '试音。' })
+    expect(generated).toEqual([sample])
+    expect(store.roleSamples['r-li']).toEqual([sample])
+    expect(store.sampleBusyRoleId).toBeNull()
+
+    api.uploadRoleSample.mockResolvedValueOnce(sample2)
+    await store.uploadRoleSample('r-li', 'data:audio/wav;base64,AAAA', 'v.wav')
+    expect(api.uploadRoleSample).toHaveBeenCalledWith('r-li', {
+      dataBase64: 'data:audio/wav;base64,AAAA',
+      filename: 'v.wav',
+    })
+    expect(store.roleSamples['r-li']).toEqual([sample, sample2])
+
+    const cloned = role({ id: 'r-li', voiceMode: 'voiceclone', voiceId: 'r-li' })
+    api.selectRoleSample.mockResolvedValueOnce(cloned)
+    api.getProject.mockResolvedValueOnce(detail({ roles: [role(), cloned] }))
+    const selected = await store.selectRoleSample('r-li', 's1')
+    expect(api.selectRoleSample).toHaveBeenCalledWith('r-li', { sampleId: 's1' })
+    expect(selected.voiceMode).toBe('voiceclone')
+    expect(store.roleSamples['r-li']).toEqual([sample2])
+    expect(store.project?.roles[1].voiceMode).toBe('voiceclone')
+    expect(store.sampleBusyRoleId).toBeNull()
+  })
+
+  it('cancels the running job and treats cancelled as terminal', async () => {
+    const store = await openWith()
+    const cancelledJob = {
+      jobId: 'j1',
+      projectId: 'p1',
+      status: 'cancelled' as const,
+      total: 2,
+      done: 1,
+      failed: 0,
+      currentLineId: '',
+      errors: [],
+      createdAt: '',
+    }
+    api.renderProject.mockResolvedValueOnce({ jobId: 'j1', total: 2 })
+    api.getJob
+      .mockResolvedValueOnce({
+        ...cancelledJob,
+        status: 'running',
+        done: 0,
+      })
+      .mockResolvedValueOnce(cancelledJob)
+    api.cancelJob.mockResolvedValueOnce(cancelledJob)
+    api.getProject.mockResolvedValueOnce(detail())
+    const promise = store.renderProject()
+    await vi.waitFor(() => {
+      expect(api.getJob).toHaveBeenCalled()
+    })
+    const job = await store.cancelJob()
+    expect(api.cancelJob).toHaveBeenCalledWith('j1')
+    expect(job?.status).toBe('cancelled')
+    const result = await promise
+    expect(result.status).toBe('cancelled')
+    expect(store.job?.done).toBe(1)
+  })
+
+  it('clears the studio cache and passes autoRender through on export', async () => {
+    const store = await openWith()
+    api.clearCache.mockResolvedValueOnce({ removedFiles: 3, freedBytes: 2048 })
+    const cleared = await store.clearCache()
+    expect(api.clearCache).toHaveBeenCalledTimes(1)
+    expect(cleared).toEqual({ removedFiles: 3, freedBytes: 2048 })
+    expect(store.cacheResult).toEqual({ removedFiles: 3, freedBytes: 2048 })
+    expect(store.clearingCache).toBe(false)
+
+    const exported = {
+      exportId: 'e2',
+      projectId: 'p1',
+      format: 'wav' as const,
+      fileName: 'e2.wav',
+      downloadUrl: '/api/studio/exports/e2/download',
+      srtUrl: '/api/studio/exports/e2/srt',
+      durationMs: 500,
+      lineCount: 1,
+      createdAt: '',
+      timeline: { projectId: 'p1', durationMs: 500, lines: [] },
+    }
+    api.exportProject.mockResolvedValueOnce(exported)
+    api.getProject.mockResolvedValueOnce(detail())
+    await store.exportProject('wav', false)
+    expect(api.exportProject).toHaveBeenCalledWith('p1', {
+      format: 'wav',
+      autoRender: false,
+    })
+    expect(store.exportResult?.srtUrl).toBe('/api/studio/exports/e2/srt')
   })
 })

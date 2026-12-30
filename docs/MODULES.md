@@ -671,29 +671,31 @@ V2 表由 `storage/migrations.py` 建立（`CREATE TABLE IF NOT EXISTS`）：
 9. **分析结果三档只影响续跑策略**：`ok` / `low_confidence` 都算「已完成」（`get_done_chunks`），只有 `failed` 会在下次全量分析时重跑；低置信度结果保留在库中供局部重分析定向处理。
 10. **Web 服务端是决策器，不是播放器**：`PlaybackSession` 只决定「放哪一句、什么时候请客户端放」，真实播放与结束时刻由浏览器回注 ack；因此服务端的 `chunk_index` 推进完全依赖 ack，客户端不发 ack 就会停在 `buffering`。
 
-## 16. Studio：语音合成编辑器（M1）
+## 16. Studio：语音合成编辑器（M1/M2）
 
-> 独立于书籍/分析/播放链路的新模块；schema 12 的 `studio_*` 五表，不触碰既有表与 SSE 契约。
+> 独立于书籍/分析/播放链路的新模块；schema 13 的 `studio_*` 五表（M1 建表，M2 在 `studio_roles`/`studio_lines` 增补 `source`/`role_source` 列并回填），不触碰既有表与 SSE 契约。
 
 - 目录：`src/studio/`
   - `params.py` — 句级参数模型（`StudioEmotion`/`StudioInlineTag`/`StudioLineParams`，同时是契约 DTO 来源；含 `rateMode=atempo|instruction`，默认 `atempo`）、归一化、MiMo 文本构造（`build_style_instruction`/`build_assistant_text`/`build_user_content`；语速按 `rateMode` 决定是否写入指令）、`effective_rate_mode`（voicedesign 恒回退 `atempo`）、缓存指纹（`build_cache_fingerprint`；rate≠1 时含生效 `rateMode`）、音色绑定校验、情绪标签词表（3 组 27 个）
   - `splitter.py` — 确定性切句：段落 → `text_processor.dialogue.extract_spans(min_quote_len=1, min_span_len=1)` → 句末标点切句（>200 字先软标点再硬切）；引号/标点残片不成行；`plan_split` 重切复用（同文本复用旧行；未匹配的锁定行移到末尾）
-  - `store.py` — `StudioStore(TransactionalStorage)`：五表 CRUD，复用 `storage.connection` 与同一个 SQLite 库
+  - `labeler.py`（M2）— `StudioLabeler`：复用 `analysis_pipeline.analyzer.make_llm_caller`，每批 ≤40 句，严格 JSON `[{id,role,emotion,confidence}]`；角色按名称/别名归一，未知角色自动创建（`source=llm`）；情绪词清洗（≤3×16 字、去重）；锁定行跳过、`role_source=manual` 行角色不改、旁白行不改角色；全部批次校验通过后单事务落库（失败 502 不写半截）
+  - `store.py` — `StudioStore(TransactionalStorage)`：五表 CRUD，复用 `storage.connection` 与同一个 SQLite 库；`studio_roles.source` / `studio_lines.role_source` 纳入字段白名单
   - `tts_client.py` — `MiMoStudioClient`（同步 httpx、非流式 WAV）：`build_payload` 三模式；仅 429/5xx/超时/连接重试（指数退避），4xx 立即失败；`audio_data_uri` 样本 data URI（base64 后 ≤10MB）
+  - `samples.py`（M2）— `StudioSampleManager`：MiMo voicedesign 候选试听（默认 3 个、1–5 个，试听文本 ≤200 字）；base64 上传 WAV/MP3（≤8MB、5–30 秒、ffmpeg 归一 24kHz mono s16）；候选存 `studio/voices/_candidates/<id>.{wav,json}`；选用时固化 `studio/voices/<pid>/<rid>.wav` 并返回 sha256；清理候选/项目/角色
   - `pitch_shift.py` — ffmpeg rubberband 半音偏移 + atempo 语速 + volume；`build_audio_filter(pitchSt, volumeDb, rate=1.0)`（顺序 volume→rubberband→atempo，全默认返回 None）/`wav_duration_ms`/`is_wav_bytes`；失败抛 `StudioError(code=internal)`
   - `renderer.py` — `StudioRenderer.render_line`：角色解析（`role_id=NULL` 回退旁白）→ 指纹/缓存 → MiMo → 后处理（音量/半音/rubberband + `rateMode=atempo` 时的语速 atempo；`instruction` 的语速已进指令不再改音频）→ takes/行状态；`force` 跳过缓存并写 `<key>-<nonce>.wav`（不覆盖旧 take 文件）；失败置 `failed` 并保留旧 `audio_key`
-  - `exporter.py` — `StudioExporter.export_project`：缺失/过期行自动渲染（锁定缺失行报 409）→ 24kHz mono s16 拼接（含 pauseBefore/After 静音）→ WAV/MP3 → 时间轴 JSON + `studio_exports` 行；`export_file` 以 commonpath 防穿越
-  - `service.py` — `StudioService`：项目/角色/行/规则分角/takes/批量任务（内存 OrderedDict + daemon 线程**串行**）/导出/音频路径；`server/deps.py::get_studio_service()` 惰性单例
+  - `exporter.py` — `StudioExporter.export_project`：缺失/过期行自动渲染（锁定缺失行报 409）→ 24kHz mono s16 拼接（含 pauseBefore/After 静音）→ WAV/MP3 → 时间轴 JSON + `studio_exports` 行；`export_file` 以 commonpath 防穿越；M2 增 `build_srt(timeline)`（SRT 字幕由导出时间轴确定性生成）
+  - `service.py` — `StudioService`：项目/角色/行/规则分角/takes/批量任务（内存 OrderedDict + daemon 线程**串行**，M2 增 `cancel_job` 当前句完成后停、终态 `cancelled`）/导出/音频路径；M2 增 LLM 标注、`design-samples`/`upload-sample`/`select-sample`（固化 `voiceclone` + sha256 + 绑定行 stale）、`export_srt`、`clear_cache`；`server/deps.py::get_studio_service()` 惰性单例
   - `errors.py` — `StudioError/NotFound/Conflict/ProviderError`（code 与契约 ErrorCode 同名；端点 `_call` 转 `ContractError`）
-- 表（schema 12）：`studio_projects`、`studio_roles`、`studio_lines`、`studio_takes`、`studio_exports`（DDL 见 `storage/migrations.py::_V12_TABLES`）。
-- API：`src/server/endpoints/studio.py`（router 级 token 鉴权）共 22 路由：项目 CRUD/split、角色 CRUD、行 PATCH/render/takes/select/delete、批量 render + job 查询、export + download、行/take 音频、emotion-tags；契约组 `studio`（`src/server/contracts/models_studio.py`）。
-- 缓存：独立 `cache/studio/`（`CacheManager(file_ext="wav")`），键用 `CacheManager.get_cache_key`，`voice_params` 是语义指纹（不含本地路径/base64）。
-- 前端：`web/src/views/StudioPage.vue` + `components/studio/{StudioRolesPanel,StudioLineList,StudioInspector}.vue` + `stores/studio.ts`（400ms 防抖、乐观 stale、批量轮询）+ `api/studio.ts`；导航 `#/studio`（`app/navigation.ts`）；检查器含「语速实现」下拉（atempo/instruction；voicedesign 提示回退 atempo）与半音 UI 范围 ±2（P0 听测后）。
-- P0 PoC 脚本：`scripts/studio/poc_mimo_tts.py`（真实 MiMo 调用 + 按请求/重复序号缓存 + 客观指标 + 听测样本；不入 pytest）；报告 `docs/reports/studio/P0_MIMO_POC.md`/`.json`、`docs/reports/refactor/P6_03_REAL_MODEL.md`/`.json`。
+- 表（schema 13）：`studio_projects`、`studio_roles`（M2 +`source`）、`studio_lines`（M2 +`role_source`）、`studio_takes`、`studio_exports`（DDL 见 `storage/migrations.py::_V12_TABLES`、`_migrate_v12`/`_migrate_v13`）。
+- API：`src/server/endpoints/studio.py`（router 级 token 鉴权）共 29 路由（方法+路径；24 条唯一路径）：项目 CRUD/split/label、角色 CRUD/design-samples/upload-sample/select-sample、行 PATCH/render/takes/select/delete、批量 render + job 查询/取消、export + download/srt、行/take/候选样本音频、emotion-tags、缓存清理；契约组 `studio`（`src/server/contracts/models_studio.py`），新增 2 条二进制路由登记 `ROUTE_EXEMPTIONS`。
+- 缓存：独立 `cache/studio/`（`CacheManager(file_ext="wav")`），键用 `CacheManager.get_cache_key`，`voice_params` 是语义指纹（不含本地路径/base64）；M2 提供 `DELETE /api/studio/cache`（返回 `removedFiles`/`freedBytes`）与首页「清理合成缓存」。样本目录 `studio/voices/`（固化石与候选分开，删除项目/角色清理候选；导出不自动删）。
+- 前端：`web/src/views/StudioPage.vue` + `components/studio/{StudioRolesPanel,StudioLineList,StudioInspector}.vue` + `stores/studio.ts`（400ms 防抖、乐观 stale、批量轮询含 cancelled）+ `api/studio.ts`；导航 `#/studio`（`app/navigation.ts`）；检查器含「语速实现」下拉（atempo/instruction；voicedesign 提示回退 atempo）、半音 UI 范围 ±2（P0 听测后）、行内标签位置输入；M2 增 AI 标注按钮/结果摘要、角色试音/上传/选样/试听、批量取消渲染进度、SRT/时间轴 JSON 下载、`autoRender` 复选框与缓存清理按钮。
+- P0 PoC 脚本：`scripts/studio/poc_mimo_tts.py`（真实 MiMo 调用 + 按请求/重复序号缓存 + 客观指标 + 听测样本；不入 pytest）；报告 `docs/reports/studio/P0_MIMO_POC.md`/`.json`、`docs/reports/studio/M2_IMPLEMENTATION.md`、`docs/reports/refactor/P6_03_REAL_MODEL.md`/`.json`。
 - 关键不变量：
   1. 行文本为纯文本；`(风格)` 前缀与行内标签在渲染时由参数构造，原文可回显；
   2. 参数默认值不落存储、不进指纹（只影响输出的语义字段入键；voiceclone 用 `sample_hash` 不用路径）；
   3. `voicedesign` 模式只发送 `user=音色描述`，强度/指导不发送且不进指纹；语速按 `rateMode`：`atempo`（默认）走本地后处理、`instruction` 写 MiMo 指令；`voicedesign` 无法发指令恒按 `atempo`；rate≠1 时生效 `rateMode` 入指纹；
-  4. 锁定行永不被规则分角/切句重排/批量渲染（含导出自动渲染）覆盖；
-  5. 任何失败（MiMo/ffmpeg/校验）都落到行 `failed` + error，不静默产出未处理音频；
-  6. 独立于阅读器：不触碰既有 player/CacheManager/SSE 契约与表。
+  4. 锁定行永不被规则分角/切句重排/批量渲染（含导出自动渲染）/LLM 标注覆盖；人工指定角色（`role_source=manual`）不被 LLM 覆盖；
+  5. 任何失败（MiMo/ffmpeg/LLM/校验）都落到行 `failed`/`ops error` 且不落半截写入，不静默产出未处理音频；LLM 标注无部分写入；
+  6. 独立于阅读器：不触碰既有 player/CacheManager/SSE 契约与表；Studio 缓存清理只清 `cache/studio` 的 wav，不碰既有阅读器缓存与导出/样本文件。

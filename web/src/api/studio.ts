@@ -2,11 +2,15 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from './client'
 import type {
   OkResponse,
+  StudioCacheClearResult,
+  StudioDesignSamplesBody,
   StudioEmotionTagsResponse,
   StudioExport,
   StudioExportBody,
   StudioJob,
   StudioJobAccepted,
+  StudioLabelBody,
+  StudioLabelResult,
   StudioLine,
   StudioLinePatchBody,
   StudioLineTakesResponse,
@@ -19,7 +23,11 @@ import type {
   StudioRole,
   StudioRoleCreateBody,
   StudioRolePatchBody,
+  StudioSample,
+  StudioSamplesResponse,
+  StudioSelectSampleBody,
   StudioSplitBody,
+  StudioUploadSampleBody,
 } from './types'
 
 export const studioApi = {
@@ -70,6 +78,27 @@ export const studioApi = {
   },
   getJob(jobId: string): Promise<StudioJob> {
     return apiGet<StudioJob>(`/studio/jobs/${jobId}`)
+  },
+  cancelJob(jobId: string): Promise<StudioJob> {
+    return apiDelete<StudioJob>(`/studio/jobs/${jobId}`)
+  },
+  labelProject(projectId: string, body: StudioLabelBody = {}): Promise<StudioLabelResult> {
+    return apiPost<StudioLabelResult>(`/studio/projects/${projectId}/label`, body)
+  },
+  designRoleSamples(
+    roleId: string,
+    body: StudioDesignSamplesBody = {},
+  ): Promise<StudioSamplesResponse> {
+    return apiPost<StudioSamplesResponse>(`/studio/roles/${roleId}/design-samples`, body)
+  },
+  uploadRoleSample(roleId: string, body: StudioUploadSampleBody): Promise<StudioSample> {
+    return apiPost<StudioSample>(`/studio/roles/${roleId}/upload-sample`, body)
+  },
+  selectRoleSample(roleId: string, body: StudioSelectSampleBody): Promise<StudioRole> {
+    return apiPost<StudioRole>(`/studio/roles/${roleId}/select-sample`, body)
+  },
+  clearCache(): Promise<StudioCacheClearResult> {
+    return apiDelete<StudioCacheClearResult>('/studio/cache')
   },
   exportProject(projectId: string, body: StudioExportBody): Promise<StudioExport> {
     return apiPost<StudioExport>(`/studio/projects/${projectId}/export`, body)

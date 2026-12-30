@@ -8,9 +8,9 @@
 - 导入 TXT（自动识别编码），按章节/段落/对白切分；
 - LLM 角色分析与对白归属，人工纠错与重新分析；
 - Edge TTS / MiMo TTS 音色分配、合成缓存与连续播放；
-- 配音工作台（Studio，M1）：粘贴剧情文本 → 切句/分角色 → 句级音色/情绪/音高偏移/语速/停顿 → 逐句试听、生成历史与锁定 → 整段导出 MP3/WAV + 时间轴（纯云端 MiMo）；
+- 配音工作台（Studio，M1/M2）：粘贴剧情文本 → 切句/规则分角或 AI 标注 → 句级音色/情绪/音高偏移/语速/停顿 → 逐句试听、生成历史与锁定 → 整段导出 MP3/WAV + 时间轴/SRT（纯云端 MiMo；M2 支持试音/上传样本固化 voiceclone、批量取消与缓存清理）；
 - 书架、阅读进度、任务面板与设置；
-- 通过 `X-Contract-Version` 做前后端契约协商，数据库版本化迁移（当前 12）。
+- 通过 `X-Contract-Version` 做前后端契约协商，数据库版本化迁移（当前 13）。
 
 ## 安装（发布候选）
 
@@ -38,7 +38,7 @@ xmod-aae --check --strict       # 缺页面/数据目录不可写时退出码 2
 
 - 默认数据目录：`%APPDATA%\xMOD-AAE`（可用 `--data-dir` 改）。
 - `store.db`（SQLite）、`books/`（原书）、`cache/`（音频）、`secrets.json`（凭据回退文件）。
-- Studio（M1）：角色音色样本与导出文件在 `studio/`，合成缓存与生成历史音频在 `cache/studio/`（schema 12 的 `studio_*` 五表）。
+- Studio（M1/M2）：角色音色样本与导出文件在 `studio/`，合成缓存与生成历史音频在 `cache/studio/`（schema 13 的 `studio_*` 五表；M2 给角色/行增加来源列）。
 - 凭据优先放 Windows 凭据管理器（keyring），不可用时回退 `secrets.json`；
   `GET /api/settings` 只返回空串与 `has_*` 布尔，不回明文。
 - 升级/回退与保留策略见 `docs/reports/refactor/ROLLBACK_RUNBOOK.md`。

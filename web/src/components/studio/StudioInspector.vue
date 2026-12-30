@@ -175,6 +175,21 @@ function onRemoveInlineTag(index: number): void {
   emitParams(removeInlineTag(draft.value, index))
 }
 
+function onInlineTagAtChange(index: number, event: Event): void {
+  const raw = Number((event.target as HTMLInputElement).value)
+  const at = Math.round(
+    clampNumber(
+      Number.isFinite(raw) ? raw : 0,
+      0,
+      Math.max(0, props.line.text.length),
+    ),
+  )
+  const inlineTags = draft.value.inlineTags
+    .map((item, itemIndex) => (itemIndex === index ? { ...item, at } : item))
+    .sort((a, b) => a.at - b.at)
+  emitParams({ ...draft.value, inlineTags })
+}
+
 function takeSummary(take: StudioTake): string {
   const params = fullParams(take.params)
   const bits: string[] = []
@@ -395,7 +410,17 @@ function takeSummary(take: StudioTake): string {
       </div>
       <ul v-if="draft.inlineTags.length" class="inline-list">
         <li v-for="(item, index) in draft.inlineTags" :key="`${item.at}-${item.tag}-${index}`" class="inline-tag-item">
-          <span>@{{ item.at }}</span>
+          <span>@</span>
+          <input
+            class="inline-tag-at"
+            type="number"
+            min="0"
+            :max="line.text.length"
+            :value="item.at"
+            :disabled="busy"
+            title="插入位置（原文字符偏移）；修改后按位置排序"
+            @change="(event) => onInlineTagAtChange(index, event)"
+          />
           <span>{{ item.tag }}</span>
           <button type="button" class="remove-tag" :disabled="busy" @click="onRemoveInlineTag(index)">×</button>
         </li>
@@ -420,6 +445,7 @@ function takeSummary(take: StudioTake): string {
           <span class="take-info">
             {{ takeSummary(take) }}
             <span v-if="take.selected" class="badge">当前</span>
+            <span class="take-time">{{ take.createdAt }}</span>
           </span>
           <button type="button" class="take-play" @click="emit('play', take.audioUrl)">▶</button>
           <button type="button" class="take-select" :disabled="take.selected" @click="emit('select-take', take.id)">
@@ -442,6 +468,16 @@ function takeSummary(take: StudioTake): string {
   flex-direction: column;
   gap: 10px;
   overflow: auto;
+}
+.inline-tag-at {
+  width: 52px;
+  padding: 1px 4px;
+  font-size: 12px;
+}
+.take-time {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
 }
 h2 {
   margin: 0;

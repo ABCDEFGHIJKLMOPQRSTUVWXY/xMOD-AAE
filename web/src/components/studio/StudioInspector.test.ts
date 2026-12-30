@@ -227,6 +227,29 @@ describe('StudioInspector', () => {
     expect(lastParams(wrapper).inlineTags).toEqual([{ at: 4, tag: '（叹气）' }])
   })
 
+  it('edits inline tag position, clamps it and re-sorts by position', async () => {
+    const wrapper = mounts({
+      line: {
+        params: {
+          ...line().params,
+          inlineTags: [
+            { at: 1, tag: '（轻笑）' },
+            { at: 4, tag: '（叹气）' },
+          ],
+        },
+      },
+    })
+    const atInputs = wrapper.findAll('.inline-tag-item .inline-tag-at')
+    expect(atInputs).toHaveLength(2)
+    await atInputs[0].setValue('99')
+    expect(lastParams(wrapper).inlineTags).toEqual([
+      { at: 4, tag: '（轻笑）' },
+      { at: 4, tag: '（叹气）' },
+    ])
+    await wrapper.findAll('.inline-tag-item .inline-tag-at')[1].setValue('0')
+    expect((lastParams(wrapper).inlineTags ?? []).map((item) => item.at)).toEqual([0, 4])
+  })
+
   it('only enables save-text when the text is dirty and valid, then emits trimmed text', async () => {
     const wrapper = mounts()
     expect(wrapper.get('#save-text').attributes('disabled')).toBeDefined()
@@ -253,6 +276,7 @@ describe('StudioInspector', () => {
     expect(wrapper.text()).toContain('生成历史（1）')
     expect(wrapper.text()).toContain('音高 +2.00st')
     expect(wrapper.text()).toContain('当前')
+    expect(wrapper.find('.take-time').exists()).toBe(true)
     await wrapper.get('.take-play').trigger('click')
     expect(wrapper.emitted('play')).toEqual([['/api/studio/takes/t1/audio']])
     expect(wrapper.get('.take-select').attributes('disabled')).toBeDefined()

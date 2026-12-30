@@ -1,10 +1,10 @@
 // ⚠ 自动生成文件，请勿手改。
 // 来源：src/server/contracts（pydantic v2）→ scripts/gen_web_contract.py
-// 契约版本：1；schema digest：7914266208645332
+// 契约版本：1；schema digest：fcdd3a1663272908
 // 改动方式：改后端模型 → python scripts/gen_web_contract.py
 
 export const CONTRACT_VERSION = 1 as const
-export const CONTRACT_SCHEMA_DIGEST = "7914266208645332" as const
+export const CONTRACT_SCHEMA_DIGEST = "fcdd3a1663272908" as const
 
 export interface AckResult {
   ok: boolean
@@ -429,6 +429,16 @@ export interface StartAnalysisBody {
   bookId: string
 }
 
+export interface StudioCacheClearResult {
+  removedFiles: number
+  freedBytes: number
+}
+
+export interface StudioDesignSamplesBody {
+  count?: number
+  text?: string
+}
+
 export interface StudioEmotion {
   tags?: string[]
   intensity?: number
@@ -450,6 +460,7 @@ export interface StudioExport {
   format: "mp3" | "wav"
   fileName: string
   downloadUrl: string
+  srtUrl: string
   durationMs: number
   lineCount: number
   createdAt: string
@@ -469,7 +480,7 @@ export interface StudioInlineTag {
 export interface StudioJob {
   jobId: string
   projectId: string
-  status: "queued" | "running" | "done" | "part" | "failed"
+  status: "queued" | "running" | "done" | "part" | "failed" | "cancelled"
   total: number
   done: number
   failed: number
@@ -488,6 +499,22 @@ export interface StudioJobError {
   error: string
 }
 
+export interface StudioLabelBody {
+  lineIds?: string[] | null
+}
+
+export interface StudioLabelFailure {
+  lineId: string
+  reason: string
+}
+
+export interface StudioLabelResult {
+  updated: number
+  createdRoles: StudioRole[]
+  failed: StudioLabelFailure[]
+  skippedLocked?: number
+}
+
 export interface StudioLine {
   id: string
   projectId: string
@@ -495,6 +522,7 @@ export interface StudioLine {
   kind: "narration" | "dialogue"
   text: string
   roleId: string | null
+  roleSource?: string
   params: StudioLineParams
   locked: boolean
   status: "pending" | "ok" | "stale" | "failed"
@@ -578,6 +606,7 @@ export interface StudioRole {
   driverId: string
   voiceId: string
   voiceDescription: string
+  source?: "user" | "llm"
   locked: boolean
   createdAt: string
   updatedAt: string
@@ -599,6 +628,21 @@ export interface StudioRolePatchBody {
   voiceMode?: "preset" | "voicedesign" | "voiceclone" | null
   voiceId?: string | null
   voiceDescription?: string | null
+}
+
+export interface StudioSample {
+  sampleId: string
+  audioUrl: string
+  durationMs: number
+}
+
+export interface StudioSamplesResponse {
+  roleId: string
+  samples: StudioSample[]
+}
+
+export interface StudioSelectSampleBody {
+  sampleId: string
 }
 
 export interface StudioSplitBody {
@@ -630,6 +674,11 @@ export interface StudioTimelineLine {
   text: string
   startMs: number
   endMs: number
+}
+
+export interface StudioUploadSampleBody {
+  dataBase64: string
+  filename?: string
 }
 
 export interface TakeoverBody {

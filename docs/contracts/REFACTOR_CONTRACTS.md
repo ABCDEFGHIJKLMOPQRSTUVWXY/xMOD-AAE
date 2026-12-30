@@ -369,3 +369,14 @@ P3-05 的目标草案。
 （`"atempo"` 默认 | `"instruction"`，`StudioLineParams` 复用为契约 DTO）；属于
 **只增字段**（缺省仍为 `atempo`，旧客户端请求不变），`CONTRACT_VERSION` 保持 1；
 契约产物已重新生成，`schemaDigest=7914266208645332`。
+
+**2026-12-30 M2 增补（Studio S-12…S-16）**：契约新增 `StudioLabelBody` /
+`StudioLabelFailure` / `StudioLabelResult`（LLM 标注）、`StudioSample` /
+`StudioSamplesResponse` / `StudioDesignSamplesBody` / `StudioSelectSampleBody` /
+`StudioUploadSampleBody`（角色试音/上传/选样）、`StudioCacheClearResult`（缓存清理）；
+`StudioRole` 增可选 `source`（`user`/`llm`，默认 `user`），`StudioLine` 增可选
+`roleSource`（`""`/`rule`/`manual`/`llm`，默认空串），`StudioJob.status` 增
+`cancelled`，`StudioExport` 增 `srtUrl`。全部为只增字段/新模型，`CONTRACT_VERSION`
+保持 1；新增 `/api/studio/*` 路由 8 条（标注、试音、上传、选样、取消任务、
+清理缓存、SRT 下载、样本候选音频，其中后 2 条二进制端点加入 `ROUTE_EXEMPTIONS`）。
+契约产物已重新生成，`schemaDigest=fcdd3a1663272908`。

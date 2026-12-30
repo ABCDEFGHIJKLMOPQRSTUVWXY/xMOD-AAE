@@ -117,4 +117,98 @@ describe('StudioRolesPanel', () => {
     expect((wrapper.get('#role-name').element as HTMLInputElement).value).toBe('')
     expect(wrapper.get('#save-role').text()).toBe('添加角色')
   })
+
+  it('shows AI badge and edits clone roles without losing sample mode', async () => {
+    const wrapper = mount(StudioRolesPanel, {
+      props: {
+        roles: [
+          role(),
+          role({
+            id: 'r-ai',
+            name: '王芳',
+            source: 'llm',
+            voiceMode: 'voiceclone',
+            voiceId: 'r-ai',
+            voiceDescription: '温柔女声',
+          }),
+        ],
+        narratorRoleId: 'r-narrator',
+        busy: false,
+      },
+    })
+    expect(wrapper.findAll('.role-row')[1].text()).toContain('AI')
+    await wrapper.findAll('.role-row')[1].get('.role-edit').trigger('click')
+    expect((wrapper.get('#role-mode').element as HTMLSelectElement).value).toBe('voiceclone')
+    expect(wrapper.text()).toContain('克隆音色由已固化样本决定')
+    await wrapper.get('#role-name').setValue('王芳芳')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('update')).toEqual([
+      [
+        'r-ai',
+        {
+          name: '王芳芳',
+          alias: '',
+          voiceMode: 'voiceclone',
+          voiceId: 'r-ai',
+          voiceDescription: '温柔女声',
+        },
+      ],
+    ])
+  })
+
+  it('generates, plays, selects and uploads samples while editing', async () => {
+    const sample = {
+      sampleId: 's1',
+      audioUrl: '/api/studio/samples/s1/audio',
+      durationMs: 5200,
+    }
+    const wrapper = mount(StudioRolesPanel, {
+      props: {
+        roles: [
+          role(),
+          role({
+            id: 'r-design',
+            name: '设计者',
+            voiceMode: 'voicedesign',
+            voiceId: '',
+            voiceDescription: '清亮女声',
+          }),
+          role({ id: 'r-li', name: '李明', voiceId: '苏打' }),
+        ],
+        narratorRoleId: 'r-narrator',
+        busy: false,
+        samplesByRole: { 'r-design': [sample] },
+        sampleBusyRole: null,
+      },
+    })
+    expect(wrapper.find('.sample-section').exists()).toBe(false)
+    await wrapper.findAll('.role-row')[1].get('.role-edit').trigger('click')
+    expect(wrapper.find('.sample-section').exists()).toBe(true)
+    await wrapper.get('#sample-text').setValue('自定义试听。')
+    await wrapper.get('#design-samples').trigger('click')
+    expect(wrapper.emitted('design-samples')).toEqual([['r-design', '自定义试听。']])
+
+    expect(wrapper.get('.role-sample').text()).toContain('5.2s')
+    await wrapper.get('.sample-play').trigger('click')
+    expect(wrapper.emitted('play-sample')).toEqual([[sample.audioUrl]])
+    await wrapper.get('.sample-use').trigger('click')
+    expect(wrapper.emitted('select-sample')).toEqual([['r-design', 's1']])
+
+    // 没有音色描述时不能生成试听
+    await wrapper.get('#cancel-role').trigger('click')
+    await wrapper.findAll('.role-row')[2].get('.role-edit').trigger('click')
+    expect(wrapper.get('#design-samples').attributes('disabled')).toBeDefined()
+
+    // 上传文件：转 data URI 并通知父级
+    const input = wrapper.get('#sample-file')
+    const file = new File(['RIFFxxxxWAVE'], 'sample.wav', { type: 'audio/wav' })
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const uploaded = wrapper.emitted('upload-sample') as unknown[][] | undefined
+    expect(uploaded).toBeTruthy()
+    expect(uploaded![0][0]).toBe('r-li')
+    expect(String(uploaded![0][1])).toContain('data:audio/wav;base64,')
+    expect(uploaded![0][2]).toBe('sample.wav')
+  })
 })

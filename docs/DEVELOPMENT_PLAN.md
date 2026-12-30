@@ -642,10 +642,11 @@ P3 包化后补可安装包测试，P5 使用独立虚拟环境验证正式依�
 
 实际启动开发时从 P0-01/P0-02 开始。P0 结束后确认可复现基线，再进入 P1；任何实施顺序调整必须同时更新依赖、验收和数据迁移边界。
 
-## 14. Studio：语音合成编辑器（后续增强，M1）
+## 14. Studio：语音合成编辑器（后续增强，M1/M2）
 
-- 状态：**M1 完成**（2026-12-28；提交 `d46d348` 后端/契约、`1b3b6ea` 前端、`3ea8dd3` 文档；方案与落地记录见 `docs/design/TTS_STUDIO_SOLUTION.md` §16，选型调研见 `docs/research/TTS_STUDIO_EVALUATION.md`）；**P0 已执行（2026-12-30）**：批次 B MiMo PoC 完成，批次 A P6-03 真模型已跑但模型质量不足（`speaker_accuracy=0.053`）未形成收益对照；**M2/M3 未开始**。
+- 状态：**M1 完成**（2026-12-28；提交 `d46d348` 后端/契约、`1b3b6ea` 前端、`3ea8dd3` 文档；方案与落地记录见 `docs/design/TTS_STUDIO_SOLUTION.md` §16，选型调研见 `docs/research/TTS_STUDIO_EVALUATION.md`）；**P0 已执行（2026-12-30）**：批次 B MiMo PoC 完成，批次 A P6-03 真模型已跑但模型质量不足（`speaker_accuracy=0.053`）未形成收益对照；**M2 完成（2026-12-30，S-12…S-16：LLM 标注、样本流程、批量取消、历史/标签/SRT、缓存清理；记录见方案 §21 与 `docs/reports/studio/M2_IMPLEMENTATION.md`）**；M3 未开始。
 - 决策（用户 2026-12-28）：默认引擎纯云端 MiMo；先做独立项目（粘贴剧本）；音调为句级半音偏移（本地 ffmpeg rubberband）；P0 与 P6-03 遗留合并做。
 - M1 落地：schema 12 五张 `studio_*` 表（迁移 v11→v12 幂等）；`src/studio/` 9 模块；`/api/studio/*` 22 路由（契约 `CONTRACT_VERSION` 保持 1，M1 时 `digest=21dee498242a748f`；2026-12-30 增补 `rateMode` 后 `digest=7914266208645332`）；`#/studio` 前端（项目/角色/句子检查器/试听/生成历史/批量渲染/导出）；pytest 新增 9 个 Studio 测试文件与 1 个 fixture 辅助。
 - P0 结果（2026-12-30）：见 `docs/reports/studio/P0_MIMO_POC.md`（P1–P6；最终 81 个样本、累计 130 次真实调用，0 失败；用户听测已回填，原始 `docs/reports/studio/listening_scores.json`）与 `docs/reports/refactor/P6_03_REAL_MODEL.md`；定案：voiceclone 同一性 5/5 确认默认流程；情绪可分辨 1/5、标签效果弱（泄漏 0/15）→ 仅弱提示，M2 重做并复测；语速改双模式（`rateMode=atempo` 默认 + `instruction` 可选；voicedesign 回退 atempo）；半音保持 rubberband + preserved 默认、听测自然度未达标、UI 范围缩至 ±2；行硬上限 200 + 建议 ≤100 字、批量串行保留。P0 后已改码两项：rate（atempo/双模式）与半音 UI ±2，见方案 §19/§20。
+- M2 落地（2026-12-30）：schema 由 12 升至 13（`studio_roles.source`、`studio_lines.role_source`，v12→v13 自动回填 `source=user`/已有角色行 `role_source=rule`）；`src/studio/` 由 9 模块增至 11（新增 `labeler.py`、`samples.py`）；`/api/studio/*` 由 21 增至 29 路由（按端点装饰器核对；M1 旧记录写 22 为笔误）；契约 `CONTRACT_VERSION=1`、`schemaDigest=fcdd3a1663272908`；前端新增标注/试听样本固化/批量取消/SRT+时间轴下载/autoRender 选项/缓存清理；pytest 新增 `tests/test_studio_labeler.py`、`tests/test_studio_samples.py`、`tests/test_studio_m2_api.py`。
 - 与主线关系：不影响 P0–P6 完成状态；P6-03 真实模型对照仍为遗留（本次模型不达标，需换合格模型复跑）。

@@ -2,7 +2,7 @@
 
 适用对象：P5-01 生成的发布候选（应用 0.1.0 / 契约 1 / 数据库 11）。验证环境：Windows 11 + Python 3.11.4；Linux/macOS 未验证。
 
-> M1（Studio，2026-12-28）之后：数据库迁移目标为 **12**（新增 `studio_*` 五表）、契约仍为 **1** 但 `schemaDigest` 现为 `7914266208645332`（2026-12-30 增补 `rateMode` 字段后；M1 时为 `21dee498242a748f`）。下文产物清单与版本清单仍是 P5-01 候选；重新发布时按 `scripts/p5/build_release.py` 重建 wheel/清单并重新生成 `--check` 对拍值。
+> M1（Studio，2026-12-28）与 M2（2026-12-30）之后：数据库迁移目标为 **13**（M1 新增 `studio_*` 五表；M2 在 `studio_roles`/`studio_lines` 增补来源列）、契约仍为 **1** 但 `schemaDigest` 现为 `fcdd3a1663272908`（M2 新增标注/样本/缓存等 DTO 后；M1 时为 `21dee498242a748f`，增补 `rateMode` 后为 `7914266208645332`）。下文产物清单与版本清单仍是 P5-01 候选；重新发布时按 `scripts/p5/build_release.py` 重建 wheel/清单并重新生成 `--check` 对拍值。
 
 ## 1. 产物
 
@@ -49,7 +49,7 @@ xmod-aae --check --strict     # 同上；缺页面/数据目录不可写时退�
 
 - 默认数据目录：`%APPDATA%\xMOD-AAE`（`store.db`、`books/`、`cache/`、`secrets.json`）。
 - 升级：停旧进程 → 备份数据目录 → `pip install -U 新的 wheel` → 启动。迁移在启动时幂等执行，
-  只增不改；从旧库升级到 `schemaVersion=12` 的流程属 P5-03 的迁移演练 + M1 的 v11→v12 自动升级（`studio_*` 五表）。
+  只增不改；从旧库升级到 `schemaVersion=13` 的流程属 P5-03 的迁移演练 + M1 的 v11→v12（`studio_*` 五表）与 M2 的 v12→v13（角色/行来源列与回填）自动升级。
 - 回退：保留旧 wheel 与切换前备份，重装旧 wheel 并用旧备份启动；完整回退与保留策略见 P5-04。
 
 ## 5. Windows 启停助手

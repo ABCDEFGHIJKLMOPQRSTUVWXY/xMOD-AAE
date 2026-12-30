@@ -61,6 +61,7 @@ def make_studio(
     *,
     tts: Any = None,
     get_setting: Callable[[str, str], str] | None = None,
+    llm_caller_factory: Callable[[dict[str, str]], Callable] | None = None,
 ) -> tuple[StudioService, StudioStore, CharacterStore]:
     """建隔离库 + StudioService（data_dir 在 tmp_path 下）。"""
     db_path = str(tmp_path / "store.db")
@@ -72,6 +73,7 @@ def make_studio(
         data_dir=str(tmp_path / "app-data"),
         get_setting=get_setting or (lambda _key, default="": default),
         tts_client=tts if tts is not None else FakeStudioTTS(),
+        llm_caller_factory=llm_caller_factory,
     )
     return service, store, character_store
 

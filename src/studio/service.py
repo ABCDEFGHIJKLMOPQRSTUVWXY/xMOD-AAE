@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from studio.errors import StudioConflict, StudioError, StudioNotFound
 from studio.exporter import StudioExporter
+from studio.labeler import StudioLabeler
 from studio.params import (
     LINE_TEXT_MAX_LEN,
     TAG_MAX_LEN,
@@ -31,6 +32,7 @@ from studio.params import (
     validate_role_voice,
 )
 from studio.renderer import StudioRenderer
+from studio.samples import StudioSampleManager
 from studio.splitter import plan_split, split_text
 from studio.store import StudioStore
 from studio.tts_client import MiMoStudioClient
@@ -72,6 +74,7 @@ class StudioService:
         get_setting: Callable[[str, str], str] | None = None,
         tts_client: Any = None,
         cache: Any = None,
+        llm_caller_factory: Callable[[dict[str, str]], Callable] | None = None,
     ) -> None:
         self.store = store
         self.data_dir = data_dir
@@ -98,6 +101,17 @@ class StudioService:
             cache_dir=self.cache_dir,
             studio_dir=self.studio_dir,
             get_setting=self._get_setting,
+        )
+        self.samples = StudioSampleManager(
+            store=store,
+            tts_client=self.tts_client,
+            studio_dir=self.studio_dir,
+            get_setting=self._get_setting,
+        )
+        self.labeler = StudioLabeler(
+            store=store,
+            get_setting=self._get_setting,
+            caller_factory=llm_caller_factory,
         )
         self._jobs: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
         self._jobs_lock = threading.Lock()
@@ -151,6 +165,7 @@ class StudioService:
             "driverId": role["driver_id"],
             "voiceId": role["voice_id"],
             "voiceDescription": role["voice_description"],
+            "source": role.get("source") or "user",
             "locked": bool(role.get("locked")),
             "createdAt": role["created_at"],
             "updatedAt": role["updated_at"],
@@ -166,6 +181,7 @@ class StudioService:
             "kind": line["kind"],
             "text": line["text"],
             "roleId": line.get("role_id"),
+            "roleSource": line.get("role_source") or "",
             "params": params_to_api(params_from_storage(line.get("params_json"))),
             "locked": bool(line.get("locked")),
             "status": line["status"],
@@ -222,6 +238,7 @@ class StudioService:
                     "kind": draft["kind"],
                     "text": draft["text"],
                     "role_id": narrator_id if draft["kind"] == "narration" else None,
+                    "role_source": "rule" if draft["kind"] == "narration" else "",
                     "params_json": "{}",
                     "status": "pending",
                 }
@@ -262,6 +279,7 @@ class StudioService:
     def delete_project(self, project_id: str) -> None:
         self._require_project(project_id)
         self.store.delete_project(project_id)
+        self.samples.drop_candidates_for_project(project_id)
         self._remove_tree_inside(self.studio_dir, os.path.join(self.studio_dir, "exports", project_id))
         self._remove_tree_inside(self.studio_dir, os.path.join(self.studio_dir, "voices", project_id))
 
@@ -310,6 +328,7 @@ class StudioService:
                             "kind": entry["kind"],
                             "text": entry["text"],
                             "role_id": role_id,
+                            "role_source": "rule" if entry["kind"] == "narration" and role_id else "",
                             "params_json": "{}",
                             "status": "pending",
                         }
@@ -352,7 +371,7 @@ class StudioService:
         if mode not in VOICE_MODES:
             raise StudioError(f"未知音色模式：{mode}")
         if mode == "voiceclone" and not allow_voiceclone:
-            raise StudioError("音色克隆样本流程在 M2 提供；当前请使用 preset 或 voicedesign")
+            raise StudioError("创建角色请先选 preset 或 voicedesign；再通过「生成试音/上传样本」选用后固化为克隆音色")
         clean_voice_id = _clean_line(voice_id)
         if len(clean_voice_id) > _VOICE_ID_MAX:
             raise StudioError(f"voiceId 不能超过 {_VOICE_ID_MAX} 字")
@@ -437,9 +456,19 @@ class StudioService:
         }
         payload = self._validate_role_payload(
             **merged,
-            allow_voiceclone=True,  # 既有克隆角色可保留/继续编辑（M2 提供样本流程）
+            allow_voiceclone=True,
         )
         self._ensure_unique_role_name(project["id"], payload["name"], exclude_role_id=role_id)
+        if payload["voice_mode"] == "voiceclone" and not (
+            role.get("sample_path") and role.get("sample_hash")
+        ):
+            raise StudioError(
+                "voiceclone 角色需要先通过「生成试音/上传样本 → 选用」固化样本"
+            )
+        updates = dict(payload)
+        if payload["voice_mode"] != "voiceclone":
+            updates["sample_path"] = ""
+            updates["sample_hash"] = ""
         voice_changed = any(
             payload[key] != role[key]
             for key in ("voice_mode", "voice_id", "voice_description")
@@ -448,7 +477,7 @@ class StudioService:
         roles = self.store.list_roles(project["id"])
         narrator_id = self._narrator_role_id(project, roles)
         with self.store.transaction():
-            updated = self.store.update_role(role_id, payload)
+            updated = self.store.update_role(role_id, updates)
             if voice_changed:
                 stale_ids: dict[str, dict[str, Any]] = {}
                 for line in self.store.list_lines(project["id"]):
@@ -478,14 +507,17 @@ class StudioService:
         ]
         with self.store.transaction():
             self.store.delete_role(role_id)
-            stale = {
-                line["id"]: {"status": "stale", "error": ""}
-                for line in affected
-                if line["status"] == "ok"
-            }
+            stale: dict[str, dict[str, Any]] = {}
+            for line in affected:
+                fields: dict[str, Any] = {"role_source": ""}
+                if line["status"] == "ok":
+                    fields.update({"status": "stale", "error": ""})
+                if fields:
+                    stale[line["id"]] = fields
             if stale:
                 self.store.update_lines_bulk(stale)
             self.store.touch_project(project["id"])
+        self.samples.drop_candidates_for_role(role_id)
 
     # ── 规则分角色（M1 基线）─────────────────────────────────────
     def _role_mentions(
@@ -548,6 +580,7 @@ class StudioService:
                 new_status = "stale" if line["status"] == "ok" else line["status"]
                 updates[line["id"]] = {
                     "role_id": last_seen,
+                    "role_source": "rule",
                     "status": new_status,
                     "error": "",
                 }
@@ -621,6 +654,7 @@ class StudioService:
             fields["text"] = text
         if role_changed:
             fields["role_id"] = role_id
+            fields["role_source"] = "manual" if role_id else ""
         if params_changed:
             fields["params_json"] = json.dumps(
                 params_to_storage(params), ensure_ascii=False
@@ -785,6 +819,7 @@ class StudioService:
             "currentLineId": "",
             "errors": [],
             "createdAt": _now_text(),
+            "cancel_requested": False,
         }
         with self._jobs_lock:
             self._jobs[job_id] = job
@@ -816,10 +851,14 @@ class StudioService:
         failed = 0
         errors: list[dict[str, str]] = []
         project_id = ""
+        cancelled = False
         for line_id in targets:
             with self._jobs_lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
+                    if job.get("cancel_requested"):
+                        cancelled = True
+                        break
                     job["currentLineId"] = line_id
                     project_id = job["projectId"]
             try:
@@ -835,11 +874,14 @@ class StudioService:
                     job["done"] = done
                     job["failed"] = failed
                     job["errors"] = list(errors)
+                    job["currentLineId"] = ""
         with self._jobs_lock:
             job = self._jobs.get(job_id)
             if job is not None:
                 job["currentLineId"] = ""
-                if failed == 0:
+                if cancelled or job.get("cancel_requested"):
+                    job["status"] = "cancelled"
+                elif failed == 0:
                     job["status"] = "done"
                 elif done == 0:
                     job["status"] = "failed"
@@ -868,6 +910,151 @@ class StudioService:
                 "createdAt": job["createdAt"],
             }
 
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise StudioNotFound(f"任务不存在: {job_id}")
+            if job["status"] in _ACTIVE_JOB_STATES:
+                job["cancel_requested"] = True
+        return self.get_job(job_id)
+
+    # ── LLM 标注（M2）───────────────────────────────────────────
+    def label_project(
+        self, project_id: str, line_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        result = self.labeler.label_project(project_id, line_ids)
+        return {
+            "updated": int(result.get("updated") or 0),
+            "createdRoles": [
+                self._role_api(role) for role in result.get("created_roles") or []
+            ],
+            "failed": list(result.get("failed") or []),
+            "skippedLocked": int(result.get("skipped_locked") or 0),
+        }
+
+    # ── 角色音色样本（M2）────────────────────────────────────────
+    def _samples_response(
+        self, role_id: str, samples: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        return {
+            "roleId": role_id,
+            "samples": [
+                {
+                    "sampleId": item["sampleId"],
+                    "audioUrl": f"/api/studio/samples/{item['sampleId']}/audio",
+                    "durationMs": int(item["durationMs"]),
+                }
+                for item in samples
+            ],
+        }
+
+    def generate_role_samples(
+        self, role_id: str, *, count: int = 3, text: str = ""
+    ) -> dict[str, Any]:
+        role = self._require_role(role_id)
+        created = self.samples.generate_design_samples(role, count=count, text=text)
+        return self._samples_response(role_id, created)
+
+    def upload_role_sample(
+        self, role_id: str, *, data_base64: str, filename: str = ""
+    ) -> dict[str, Any]:
+        role = self._require_role(role_id)
+        created = self.samples.upload_sample(
+            role, data_base64=data_base64, filename=filename
+        )
+        return {
+            "sampleId": created["sampleId"],
+            "audioUrl": f"/api/studio/samples/{created['sampleId']}/audio",
+            "durationMs": int(created["durationMs"]),
+        }
+
+    def select_role_sample(self, role_id: str, sample_id: str) -> dict[str, Any]:
+        role = self._require_role(role_id)
+        project = self._require_project(role["project_id"])
+        raw, _duration_ms = self.samples.read_candidate_for_select(role, sample_id)
+        rel_path, digest = self.samples.write_final_sample(
+            project["id"], role_id, raw
+        )
+        roles = self.store.list_roles(project["id"])
+        narrator_id = self._narrator_role_id(project, roles)
+        with self.store.transaction():
+            updated = self.store.update_role(
+                role_id,
+                {
+                    "voice_mode": "voiceclone",
+                    "voice_id": role_id,
+                    "sample_path": rel_path,
+                    "sample_hash": digest,
+                },
+            )
+            stale: dict[str, dict[str, Any]] = {}
+            for line in self.store.list_lines(project["id"]):
+                bound = line.get("role_id") == role_id or (
+                    role_id == narrator_id and line.get("role_id") is None
+                )
+                if bound and line["status"] == "ok":
+                    stale[line["id"]] = {"status": "stale", "error": ""}
+            if stale:
+                self.store.update_lines_bulk(stale)
+            self.store.touch_project(project["id"])
+        self.samples.remove_candidate(sample_id)
+        return self._role_api(updated or role)
+
+    def sample_audio_path(self, sample_id: str) -> str:
+        return self.samples.candidate_audio_path(sample_id)
+
+    # ── 导出字幕 / 缓存清理（M2）─────────────────────────────────
+    def export_srt(self, export_id: str) -> tuple[str, str]:
+        from studio.exporter import build_srt
+
+        row = self.store.get_export(export_id)
+        if row is None:
+            raise StudioNotFound(f"导出记录不存在: {export_id}")
+        try:
+            timeline = json.loads(row.get("timeline_json") or "{}")
+            if not isinstance(timeline, dict):
+                raise ValueError("timeline not dict")
+        except (TypeError, ValueError) as exc:
+            raise StudioError("导出时间轴数据损坏", code="internal") from exc
+        content = build_srt(timeline)
+        fmt = str(row.get("format") or "mp3")
+        return f"{export_id}.{fmt}.srt", content
+
+    def clear_cache(self) -> dict[str, Any]:
+        root = os.path.abspath(self.cache_dir)
+        before_files = 0
+        before_bytes = 0
+        try:
+            for name in os.listdir(root):
+                path = os.path.join(root, name)
+                if os.path.isfile(path):
+                    before_files += 1
+                    try:
+                        before_bytes += os.path.getsize(path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        self.cache.clear_cache()
+        after_files = 0
+        after_bytes = 0
+        try:
+            for name in os.listdir(root):
+                path = os.path.join(root, name)
+                if os.path.isfile(path):
+                    after_files += 1
+                    try:
+                        after_bytes += os.path.getsize(path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return {
+            "removedFiles": max(0, before_files - after_files),
+            "freedBytes": max(0, before_bytes - after_bytes),
+        }
+
     # ── 导出 ────────────────────────────────────────────────────
     def export_project(
         self, project_id: str, fmt: str = "mp3", auto_render: bool = True
@@ -882,6 +1069,7 @@ class StudioService:
             "format": row["format"],
             "fileName": f"{export_id}.{row['format']}",
             "downloadUrl": f"/api/studio/exports/{export_id}/download",
+            "srtUrl": f"/api/studio/exports/{export_id}/srt",
             "durationMs": timeline["durationMs"],
             "lineCount": len(timeline["lines"]),
             "createdAt": row["created_at"],

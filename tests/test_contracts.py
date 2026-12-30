@@ -39,6 +39,8 @@ ROUTE_EXEMPTIONS = {
     "/api/studio/lines/{line_id}/audio",
     "/api/studio/takes/{take_id}/audio",
     "/api/studio/exports/{export_id}/download",
+    "/api/studio/exports/{export_id}/srt",
+    "/api/studio/samples/{sample_id}/audio",
 }
 
 

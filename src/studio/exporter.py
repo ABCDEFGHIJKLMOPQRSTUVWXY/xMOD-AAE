@@ -31,6 +31,38 @@ def _wave_format(path: str) -> tuple[int, int, int]:
         return reader.getnchannels(), reader.getsampwidth(), reader.getframerate()
 
 
+def _srt_timestamp(ms: int) -> str:
+    total = max(0, int(ms))
+    hours, rem = divmod(total, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    seconds, millis = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+
+def build_srt(timeline: dict[str, Any]) -> str:
+    """把导出时间轴转成 SRT 字幕（1 起始序号、空行分隔、UTF-8 文本）。"""
+    entries: list[str] = []
+    lines = timeline.get("lines") if isinstance(timeline, dict) else None
+    if not isinstance(lines, list):
+        return ""
+    index = 0
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        text = str(line.get("text") or "").strip()
+        if not text:
+            continue
+        start = int(line.get("startMs") or 0)
+        end = int(line.get("endMs") or 0)
+        if end <= start:
+            end = start + 1
+        index += 1
+        entries.append(
+            f"{index}\n{_srt_timestamp(start)} --> {_srt_timestamp(end)}\n{text}\n"
+        )
+    return "\n".join(entries)
+
+
 def _read_standard_frames(path: str, ffmpeg: str, tmp_dir: str) -> bytes:
     """读取一行为目标格式 PCM 帧；格式不符时调用 ffmpeg 转换到临时 WAV。"""
     nchannels, sampwidth, framerate = _wave_format(path)

@@ -88,6 +88,8 @@ from .models_settings import (
     VoiceInfo,
 )
 from .models_studio import (
+    StudioCacheClearResult,
+    StudioDesignSamplesBody,
     StudioEmotion,
     StudioEmotionTagGroup,
     StudioEmotionTagsResponse,
@@ -97,6 +99,9 @@ from .models_studio import (
     StudioJob,
     StudioJobAccepted,
     StudioJobError,
+    StudioLabelBody,
+    StudioLabelFailure,
+    StudioLabelResult,
     StudioLine,
     StudioLineParams,
     StudioLinePatchBody,
@@ -111,10 +116,14 @@ from .models_studio import (
     StudioRole,
     StudioRoleCreateBody,
     StudioRolePatchBody,
+    StudioSample,
+    StudioSamplesResponse,
+    StudioSelectSampleBody,
     StudioSplitBody,
     StudioTake,
     StudioTimeline,
     StudioTimelineLine,
+    StudioUploadSampleBody,
 )
 
 GROUP_MODELS: dict[str, tuple[tuple[str, Any], ...]] = {
@@ -211,6 +220,15 @@ GROUP_MODELS: dict[str, tuple[tuple[str, Any], ...]] = {
         ("StudioExport", StudioExport),
         ("StudioEmotionTagGroup", StudioEmotionTagGroup),
         ("StudioEmotionTagsResponse", StudioEmotionTagsResponse),
+        ("StudioLabelBody", StudioLabelBody),
+        ("StudioLabelFailure", StudioLabelFailure),
+        ("StudioLabelResult", StudioLabelResult),
+        ("StudioSample", StudioSample),
+        ("StudioSamplesResponse", StudioSamplesResponse),
+        ("StudioDesignSamplesBody", StudioDesignSamplesBody),
+        ("StudioSelectSampleBody", StudioSelectSampleBody),
+        ("StudioUploadSampleBody", StudioUploadSampleBody),
+        ("StudioCacheClearResult", StudioCacheClearResult),
     ),
     "events": (("SseEventPayloads", SseEventPayloads),),
 }

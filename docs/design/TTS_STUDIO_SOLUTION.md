@@ -38,7 +38,7 @@ web/src/views/StudioPage.vue（+ components/studio/*, stores/studio.ts）
 src/server/endpoints/studio.py（FastAPI 路由，鉴权 require_token）
         ▼
 src/services/studio_service.py（项目/角色/行/任务编排；校验与事务）
-   ├── src/studio/store.py        SQLite（schema 12 的 5 张表）
+   ├── src/studio/store.py        SQLite（schema 13 的 5 张表）
    ├── src/studio/splitter.py     确定性切句 + 对白/旁白（复用 text_processor.dialogue）
    ├── src/studio/labeler.py      LLM 角色/情绪标注（复用 make_llm_caller；M2）
    ├── src/studio/tts_client.py   MiMo Studio 请求构造与调用（非流式 WAV）
@@ -58,9 +58,9 @@ src/character_engine/voice_design.py  复用音色描述模板（角色声线描
 4. **人工优先**：锁定行、人工改派永不被自动标注/重新切句覆盖。
 5. **失败显式**：任何后处理/合成失败都记录行错误并置 `failed`，绝不静默产出未处理音频。
 
-## 3. 数据模型（SQLite schema 12）
+## 3. 数据模型（SQLite schema 13）
 
-新增 5 张表；迁移 `_migrate_v12`（沿用 `_V*_TABLES` 常量与 `PRAGMA user_version = 12` 机制，放在 `src/storage/migrations.py`）。不改动任何既有表。
+M1 新增 5 张表；迁移 `_migrate_v12`（沿用 `_V*_TABLES` 常量与 `PRAGMA user_version = 12` 机制，放在 `src/storage/migrations.py`）。不改动任何既有表。M2 通过 `_migrate_v13` 仅增两列：`studio_roles.source TEXT NOT NULL DEFAULT 'user'`（`user`/`llm`）与 `studio_lines.role_source TEXT NOT NULL DEFAULT ''`（`''`/`rule`/`manual`/`llm`），并对既有行回填（已有 `role_id` 的行 `role_source='rule'`，角色 `source='user'`）；仍不改既有书籍/分析表。
 
 ```sql
 CREATE TABLE IF NOT EXISTS studio_projects (
@@ -431,11 +431,11 @@ UI 多选最多 3 个；显示中文标签，存储原词。
 - **外发边界**：Studio 只把用户输入的**句文本/标签/角色描述/音色样本**发送到 `api.xiaomimimo.com`（用户已启用 MiMo 并接受）；LLM 标注发送到用户配置的 LLM 端点（与现有书分析同一设置）。不外发到其他地址；不带书内容/凭据到搜索或遥测。
 - **凭据**：只读 `mimo_api_key`（`secret_store`/`settings_service`）；不在日志/错误消息/URL/导出里出现；样本 base64 不落日志。
 - **文件系统**：所有落盘路径在 `get_app_data_dir()` 的 `studio/` 或 `cache/studio/` 下；对项目/角色/导出 id 做严格校验（uuid/白名单），下载端点解析后校验绝对路径位于导出目录内（防路径穿越）。
-- **输入限制**：项目文本 ≤ 200,000 字符；行文本 ≤ 200 字（切句保证）；标签 ≤ 24 字；参数按 §4.1 范围；上传样本类型白名单（wav/mp3）、大小 ≤ 8 MB（base64 后 ≤ 10 MB）、时长 5–30 s（用 ffprobe/mutagen 校验）。
-- **缓存/磁盘**：`cache/studio` 独立配额（复用 CacheManager 的 `max_size_mb`，默认 500 MB）；项目/导出文件不自动清理；管理入口 M2 加「清理 Studio 缓存」（复用现有 cache 端点模式）。
+- **输入限制**：项目文本 ≤ 200,000 字符；行文本 ≤ 200 字（切句保证）；标签 ≤ 24 字；参数按 §4.1 范围；上传样本类型白名单（wav/mp3）、大小 ≤ 8 MB（base64 后 ≤ 10 MB，契约字段 max_length=12,000,000）、时长 5–30 s（M2 实现用 ffmpeg 归一为 24kHz mono s16 后按 WAV 帧数/采样率计算；生成样本 0.05–30 s）。
+- **缓存/磁盘**：`cache/studio` 独立配额（复用 CacheManager 的 `max_size_mb`，默认 500 MB）；项目/导出文件不自动清理；M2 已加「清理 Studio 缓存」(`DELETE /api/studio/cache` + 首页按钮，只删 `cache/studio` 的 wav 并返回删除数/释放字节)；删除项目/角色同时清理候选样本。
 - **日志**：只记 id/耗时/状态/错误码；不记文本/标签内容？标签与错误信息可能含用户文本（如上游错误回显）——错误入库前截断并去换行处理；日志不打印请求体。
-- **并发**：渲染器进程内单例 + key 锁；批量并发上限 2；雷同请求去抖（同一行正在渲染则复用同一 Future，返回同一 take）。
-- **兼容**：Studio 的数据表与缓存目录不影响现有书籍/播放/分析功能；schema 12 需要旧代码拒绝打开新库（现有约定）；发布前跑全量测试与无 Qt 检查。
+- **并发**：渲染器进程内单例 + key 锁；批量任务仍为单线程串行（M2 增加取消，当前句完成后停，终态 `cancelled`；未实现并发 2）；LLM 标注每批 ≤40 句、请求内串行，全部成功后单事务落库；雷同请求去抖仍由缓存键 + force 唯一文件名保证。
+- **兼容**：Studio 的数据表与缓存目录不影响现有书籍/播放/分析功能；schema 13 需要旧代码拒绝打开新库（现有约定）；发布前跑全量测试与无 Qt 检查。
 
 ## 11. 验证与测试计划
 
@@ -504,7 +504,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 
 ## 13. 实施任务拆分（建议提交粒度，不承诺排期）
 
-> 状态（2026-12-30）：**M1（S-01…S-11）已完成**，落地事实与验证见 §16/§17；**P0 已执行**（批次 B MiMo PoC 完成；批次 A P6-03 真模型已跑但模型质量不足），结果与待办见 §18 及 `docs/reports/studio/P0_MIMO_POC.md`、`docs/reports/refactor/P6_03_REAL_MODEL.md`；M2/M3 未开始。
+> 状态（2026-12-30）：**M1（S-01…S-11）已完成**，落地事实与验证见 §16/§17；**P0 已执行**（批次 B MiMo PoC 完成；批次 A P6-03 真模型已跑但模型质量不足），结果与待办见 §18 及 `docs/reports/studio/P0_MIMO_POC.md`、`docs/reports/refactor/P6_03_REAL_MODEL.md`；**M2（S-12…S-16）已完成**（§21/§22、`docs/reports/studio/M2_IMPLEMENTATION.md`）；M3 未开始。
 
 **P0（验证）**
 - P0-1 批次 A：P6-03 真实模型对照报告与文档回写（§12.1）。
@@ -552,7 +552,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | 纯云端依赖 | 无网络/额度耗尽不可用 | 行状态 failed 明确报错；保留原文与参数，恢复后可批量重跑；不做本地降级（用户已选纯云端） |
 | 契约摘要变化 | 发布校验/测试可能失败 | S-09 统一更新；`--check` 必须 exit 0；`CONTRACT_VERSION` 不升 |
 | 与阅读器缓存混淆 | 误清理/误用缓存 | 独立 `cache/studio/` 命名空间与独立 CacheManager 实例；不触碰 `cache/` 根 |
-| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，含听测回填 §18.4 与 §20 改码）**：① voiceclone 默认已确认（5/5 vs 2/5）；② 语速双模式已实现（`atempo` 默认 + `instruction` 可选，voicedesign 回退 atempo）；③ preserved 默认、UI 半音缩至 ±2 已改码；④ 行上限 200 + 建议≤100，批量串行；⑤ 留 M2；情绪/标签听测不达标，M2 改进。 |
+| 未决 | 待 P0 后定 | ① 角色音色默认流程；② rate 默认实现（指令 vs atempo）；③ rubberband formant 取值与 UI 半音上限；④ 单句字符上限与批量并发；⑤ 是否允许用户上传外部样本（方案已含，可砍）。**P0 后状态（2026-12-30，含听测回填 §18.4 与 §20 改码；M2 完成见 §21）**：① voiceclone 默认已确认（5/5 vs 2/5），M2 已实现试音/上传/选样固化流程；② 语速双模式已实现（`atempo` 默认 + `instruction` 可选，voicedesign 回退 atempo）；③ preserved 默认、UI 半音缩至 ±2 已改码；④ 行上限 200 + 建议≤100，批量仍串行（M2 增取消）；⑤ M2 已实现 voicedesign 试音 + 上传 WAV/MP3 选样；情绪/标签听测不达标，M2 增 LLM 标注与人工保护，听感改进仍待重测。 |
 
 ## 15. 参考
 
@@ -568,7 +568,7 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
   - 角色音色描述：`src/character_engine/voice_design.py`
   - LLM 路由：`src/analysis_pipeline/analyzer.py::make_llm_caller`
   - 契约：`src/server/contracts/`、`scripts/gen_web_contract.py`、`docs/contracts/schema/contract.v1.json`
-  - 迁移：`src/storage/migrations.py`（M1 起 `CURRENT_VERSION=12`，`_migrate_v12` 建 studio_* 五表）
+  - 迁移：`src/storage/migrations.py`（M1 起 `CURRENT_VERSION=12`，`_migrate_v12` 建 studio_* 五表；M2 起 `CURRENT_VERSION=13`，`_migrate_v13` 增来源列并回填）
   - 前端导航：`web/src/app/navigation.ts`（M1 起 5 视图：shelf/tasks/studio/settings/reader）
   - 评估遗留：`docs/reports/refactor/P6_03_EXTRACTION_ABLATION.md` §4/§5
   - P0 结果：`docs/reports/studio/P0_MIMO_POC.md` / `.json`（MiMo 批次 B）、`docs/reports/refactor/P6_03_REAL_MODEL.md` / `.json`（P6-03 批次 A）
@@ -712,3 +712,25 @@ $env:XMOD_LLM_ENDPOINT = "<endpoint>"; $env:XMOD_LLM_API_KEY = "<由用户本机
 | P0 数据复现 | `scripts/studio/poc_mimo_tts.py` | `real=0 cached=81 failed=0`（rate=1 参数不受 rateMode 影响，实验缓存键不变） |
 
 **兼容性**：新增字段有默认值，既有行/请求无需迁移（缺省 `atempo`）；rate=1 的行缓存键不变（旧缓存仍命中）；rate≠1 的行指纹新增 `rateMode` 字段（旧缓存不再命中，首次重渲染生成新 take 并保留旧 take；无同键异义）；voicedesign 的 instruction 与 atempo 共享同一新键。
+
+## 21. M2 实现记录（2026-12-30，S-12…S-16）
+
+> 详细变更、逐文件说明与边界见 `docs/reports/studio/M2_IMPLEMENTATION.md`；本节只记录定案与落地事实。
+
+| 项 | 落地 |
+|---|---|
+| 迁移 | `CURRENT_VERSION=13`，`_migrate_v13` 仅增两列：`studio_roles.source`（默认 `user`）与 `studio_lines.role_source`（默认 `''`）；回填既有角色 `source=user`、已有 `role_id` 的行 `role_source=rule`；v11→v12→v13 链式幂等；`tests/test_studio_store.py` 加 v12→v13 回填用例 |
+| LLM 标注（S-12） | `src/studio/labeler.py`：复用 `make_llm_caller`；每批 ≤40 句，严格 JSON；角色按名/别名归一，未知角色自动创建（`source=llm`，预设音色冰糖，项目内上限 32）；情绪清洗 ≤3×16 字去重；**锁定行不发送不改，`role_source=manual` 不改角色，旁白行不改角色**；全部批次成功才单事务落库，失败 502 不写；`POST /projects/{pid}/label`，返回 `{updated, createdRoles, failed, skippedLocked}`；未配置云端 LLM 时 400 |
+| 角色样本（S-13） | `src/studio/samples.py`：`design-samples`（MiMo voicedesign，1–5 个候选，默认 3 个 + 默认试听文本）、`upload-sample`（base64 WAV/MP3，≤8MB、5–30s，ffmpeg 归一 24k mono s16）、`select-sample`（候选校验归属 → 固化 `studio/voices/<pid>/<rid>.wav` + sha256 → 角色切 `voiceclone`/`voice_id=rid` → 绑定行 stale → 删候选）、候选音频 GET；`POST /roles` 仍拒绝直接建 voiceclone，PATCH 切 clone 需已有固化样本；编辑面板/上传/试听/选用 UI |
+| 批量取消（S-14） | `DELETE /jobs/{job_id}` 设置 `cancel_requested`；任务在每句开始前检查，当前句完成后停止，终态 `cancelled`；已完成/失败任务幂等返回；前端「取消渲染」按钮与 `TERMINAL_JOB_STATES` 更新；仍串行（未启用并发 2） |
+| 历史/标签/导出（S-15） | 检查器行内标签位置可编辑（0..原文长度、裁剪、按位置稳定排序）；生成历史显示 createdAt；`GET /exports/{eid}/srt`（`build_srt(timeline)`，序号 + `HH:MM:SS,mmm`）；`StudioExport.srtUrl`；前端提供 SRT 与时间轴 JSON 下载；UI「自动生成」复选框透传 `autoRender`，缺行/锁定冲突 409 已有 exporter/service/API 测试 |
+| 缓存清理/收口（S-16） | `DELETE /cache` → `CacheManager.clear_cache()` 后返回 `{removedFiles, freedBytes}`，只清 `cache/studio` wav；首页按钮与结果提示；删除项目/角色同时清理候选样本；导出/样本不自动删除 |
+| 契约 | 新增 9 个 DTO（标注 3、样本 5、缓存 1）；`StudioRole.source?`、`StudioLine.roleSource?`、`StudioJob.status` 增 `cancelled`、`StudioExport.srtUrl`；`CONTRACT_VERSION=1` 只增不改；重生成后 `version=1 digest=fcdd3a1663272908`；`/api/studio/*` 由 21 增至 29 个方法+路径（24 条唯一路径；M1 文档写 22 为笔误）；`ROUTE_EXEMPTIONS` 增至 5 个 Studio 二进制端点（行/take/导出下载/SRT/候选样本音频） |
+| 前端 | `stores/studio.ts` 增标注/样本/取消/缓存动作；`StudioPage` 增 AI 标注、取消渲染、SRT/时间轴下载、autoRender、缓存清理、样本回调；`StudioRolesPanel` 增样本区与克隆编辑保留；`StudioInspector` 标签位置与 take 时间；角色显示 AI 徽标 |
+| 测试 | 新增 `tests/test_studio_labeler.py`（5）、`tests/test_studio_samples.py`（5）、`tests/test_studio_m2_api.py`（7）；更新 `tests/test_studio_store.py`、`tests/test_contracts.py`、前端 4 个测试文件（201→213 条） |
+
+**M2 与设计的偏差/边界**：
+1. 上传样本时长用 ffmpeg 归一后 WAV 帧数计算（未引入 ffprobe/mutagen）；MP3 上传依赖本机 ffmpeg。
+2. LLM 标注逐批同步调用、无 usage/费用回传；未知角色自动创建上限 32 个/项目。
+3. 批量任务仍为进程内内存态 + 单线程串行；取消在句间生效，当前句跑完。
+4. 情绪/行内标签的听感改进未完成（仅标注与位置编辑）；P0 的「情绪可分辨 1/5、标签弱」仍需情绪化提示/样本与 ASR 复测。

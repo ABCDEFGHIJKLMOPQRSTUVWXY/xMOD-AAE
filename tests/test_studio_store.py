@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Studio 存储层（S-01）：schema 12 迁移、五表 CRUD、级联与幂等。"""
+"""Studio 存储层（S-01/M2）：schema 13 迁移、五表 CRUD、级联与幂等。"""
 from __future__ import annotations
 
 import sqlite3
@@ -20,12 +20,12 @@ def _make_store(tmp_path) -> tuple[StudioStore, CharacterStore]:
     return StudioStore(db_path), character_store
 
 
-def test_schema_12_tables_and_user_version(tmp_path):
+def test_schema_13_tables_and_user_version(tmp_path):
     db_path = str(tmp_path / "store.db")
     character_store = CharacterStore(db_path)
     character_store.init_db()
     conn = character_store._conn
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_VERSION == 12
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_VERSION == 13
     tables = {
         row["name"]
         for row in conn.execute(
@@ -39,11 +39,17 @@ def test_schema_12_tables_and_user_version(tmp_path):
         "studio_takes",
         "studio_exports",
     }
-    assert migrate(conn) == 12  # 幂等
+    assert "source" in {
+        row["name"] for row in conn.execute("PRAGMA table_info(studio_roles)")
+    }
+    assert "role_source" in {
+        row["name"] for row in conn.execute("PRAGMA table_info(studio_lines)")
+    }
+    assert migrate(conn) == 13  # 幂等
     character_store.close()
 
 
-def test_v11_database_upgrades_to_v12(tmp_path):
+def test_v11_database_upgrades_to_v13(tmp_path):
     db_path = str(tmp_path / "legacy.db")
     character_store = CharacterStore(db_path)
     character_store.init_db()
@@ -59,7 +65,7 @@ def test_v11_database_upgrades_to_v12(tmp_path):
         conn.execute(f"DROP TABLE IF EXISTS {table}")
     conn.execute("PRAGMA user_version = 11")
     conn.commit()
-    assert migrate(conn) == 12
+    assert migrate(conn) == 13
     names = {
         row[0]
         for row in conn.execute(
@@ -67,6 +73,50 @@ def test_v11_database_upgrades_to_v12(tmp_path):
         ).fetchall()
     }
     assert len(names) == 5
+    assert "source" in {
+        row["name"] for row in conn.execute("PRAGMA table_info(studio_roles)")
+    }
+    assert "role_source" in {
+        row["name"] for row in conn.execute("PRAGMA table_info(studio_lines)")
+    }
+    character_store.close()
+
+
+def test_v12_database_upgrades_to_v13_with_backfill(tmp_path):
+    db_path = str(tmp_path / "v12.db")
+    character_store = CharacterStore(db_path)
+    character_store.init_db()
+    conn = character_store._conn
+    # 模拟 M1 的 v12 结构：去掉 v13 新增列
+    conn.execute("ALTER TABLE studio_roles DROP COLUMN source")
+    conn.execute("ALTER TABLE studio_lines DROP COLUMN role_source")
+    conn.execute("PRAGMA user_version = 12")
+    conn.execute(
+        "INSERT INTO studio_projects (id, title) VALUES ('p1', '旧项目')"
+    )
+    conn.execute(
+        "INSERT INTO studio_roles (id, project_id, name, voice_mode, voice_id) "
+        "VALUES ('r1', 'p1', '旁白', 'preset', '冰糖')"
+    )
+    conn.execute(
+        "INSERT INTO studio_lines (id, project_id, idx, text, role_id) "
+        "VALUES ('l1', 'p1', 0, '旧行。', 'r1')"
+    )
+    conn.execute(
+        "INSERT INTO studio_lines (id, project_id, idx, text, role_id) "
+        "VALUES ('l2', 'p1', 1, '未分配。', NULL)"
+    )
+    conn.commit()
+    assert migrate(conn) == 13
+    assert conn.execute(
+        "SELECT source FROM studio_roles WHERE id = 'r1'"
+    ).fetchone()[0] == "user"
+    assert conn.execute(
+        "SELECT role_source FROM studio_lines WHERE id = 'l1'"
+    ).fetchone()[0] == "rule"
+    assert conn.execute(
+        "SELECT role_source FROM studio_lines WHERE id = 'l2'"
+    ).fetchone()[0] == ""
     character_store.close()
 
 

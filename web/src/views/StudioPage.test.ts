@@ -20,7 +20,13 @@ const api = vi.hoisted(() => ({
   deleteTake: vi.fn(),
   renderProject: vi.fn(),
   getJob: vi.fn(),
+  cancelJob: vi.fn(),
   exportProject: vi.fn(),
+  labelProject: vi.fn(),
+  designRoleSamples: vi.fn(),
+  uploadRoleSample: vi.fn(),
+  selectRoleSample: vi.fn(),
+  clearCache: vi.fn(),
   emotionTags: vi.fn(),
 }))
 
@@ -277,6 +283,7 @@ describe('StudioPage 编辑器', () => {
       format: 'mp3',
       fileName: 'e1.mp3',
       downloadUrl: '/api/studio/exports/e1/download',
+      srtUrl: '/api/studio/exports/e1/srt',
       durationMs: 4500,
       lineCount: 2,
       createdAt: '',
@@ -292,6 +299,161 @@ describe('StudioPage 编辑器', () => {
     })
     const link = wrapper.get('#export-download')
     expect(link.attributes('href')).toContain('/api/studio/exports/e1/download')
+    expect(wrapper.get('#export-srt').attributes('href')).toContain(
+      '/api/studio/exports/e1/srt',
+    )
+    const timeline = wrapper.get('#export-timeline')
+    expect(timeline.attributes('href')).toContain('data:application/json')
+    expect(timeline.attributes('download')).toBe('timeline-e1.json')
+  })
+
+  it('exports with autoRender disabled when the checkbox is unchecked', async () => {
+    const wrapper = await openEditor()
+    api.exportProject.mockResolvedValueOnce({
+      exportId: 'e9',
+      projectId: 'p1',
+      format: 'mp3',
+      fileName: 'e9.mp3',
+      downloadUrl: '/api/studio/exports/e9/download',
+      srtUrl: '/api/studio/exports/e9/srt',
+      durationMs: 200,
+      lineCount: 1,
+      createdAt: '',
+      timeline: { projectId: 'p1', durationMs: 200, lines: [] },
+    })
+    api.getProject.mockResolvedValueOnce(detail())
+    await wrapper.get('#export-auto-render').setValue(false)
+    await wrapper.get('#export-project').trigger('click')
+    await flushPromises()
+    expect(api.exportProject).toHaveBeenCalledWith('p1', {
+      format: 'mp3',
+      autoRender: false,
+    })
+  })
+
+  it('labels lines with AI and shows a summary message', async () => {
+    const wrapper = await openEditor()
+    api.labelProject.mockResolvedValueOnce({
+      updated: 2,
+      createdRoles: [role({ id: 'r-ai', name: 'AI 角色', source: 'llm' })],
+      failed: [{ lineId: 'x', reason: '不存在' }],
+      skippedLocked: 1,
+    })
+    api.getProject.mockResolvedValueOnce(
+      detail({
+        roles: [role(), role({ id: 'r-ai', name: 'AI 角色', source: 'llm' })],
+      }),
+    )
+    await wrapper.get('#label-project').trigger('click')
+    await flushPromises()
+    expect(api.labelProject).toHaveBeenCalledWith('p1', {})
+    const text = wrapper.get('#label-result').text()
+    expect(text).toContain('更新 2 句')
+    expect(text).toContain('新建角色 1 个（AI 角色）')
+    expect(text).toContain('失败 1 条')
+    expect(text).toContain('跳过锁定 1 句')
+  })
+
+  it('cancels an in-flight batch render', async () => {
+    const wrapper = await openEditor()
+    const cancelledJob = {
+      jobId: 'j2',
+      projectId: 'p1',
+      status: 'cancelled' as const,
+      total: 2,
+      done: 0,
+      failed: 0,
+      currentLineId: '',
+      errors: [],
+      createdAt: '',
+    }
+    api.renderProject.mockResolvedValueOnce({ jobId: 'j2', total: 2 })
+    let release!: (job: typeof cancelledJob) => void
+    api.getJob.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+    api.cancelJob.mockResolvedValueOnce(cancelledJob)
+    api.getProject.mockResolvedValueOnce(detail())
+    await wrapper.get('#render-project').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#cancel-render').exists()).toBe(true)
+    expect(wrapper.get('#render-project').attributes('disabled')).toBeDefined()
+    await wrapper.get('#cancel-render').trigger('click')
+    await flushPromises()
+    expect(api.cancelJob).toHaveBeenCalledWith('j2')
+    release(cancelledJob)
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('#cancel-render').exists()).toBe(false)
+  })
+
+  it('clears the studio cache from the project list', async () => {
+    api.listProjects.mockResolvedValue({ projects: [summary] })
+    api.clearCache.mockResolvedValueOnce({ removedFiles: 4, freedBytes: 4096 })
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('#clear-cache').trigger('click')
+    await flushPromises()
+    expect(api.clearCache).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('#cache-result').text()).toContain('已清理 4 个缓存文件')
+    expect(wrapper.get('#cache-result').text()).toContain('4.0 KB')
+  })
+
+  it('drives role sample generation and selection from the editor', async () => {
+    const designer = role({
+      id: 'r-design',
+      name: '设计者',
+      voiceMode: 'voicedesign',
+      voiceId: '',
+      voiceDescription: '清亮女声',
+    })
+    const cloned = role({
+      ...designer,
+      voiceMode: 'voiceclone',
+      voiceId: 'r-design',
+    })
+    api.getProject.mockResolvedValueOnce(
+      detail({
+        roles: [role(), designer],
+        lines: [
+          line(),
+          line({ id: 'l2', idx: 1, kind: 'dialogue', roleId: 'r-design' }),
+        ],
+      }),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.project-open').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.role-row')[1].get('.role-edit').trigger('click')
+    await wrapper.get('#sample-text').setValue('试音。')
+    api.designRoleSamples.mockResolvedValueOnce({
+      roleId: 'r-design',
+      samples: [
+        {
+          sampleId: 's1',
+          audioUrl: '/api/studio/samples/s1/audio',
+          durationMs: 4200,
+        },
+      ],
+    })
+    await wrapper.get('#design-samples').trigger('click')
+    await flushPromises()
+    expect(api.designRoleSamples).toHaveBeenCalledWith('r-design', {
+      count: 3,
+      text: '试音。',
+    })
+    expect(wrapper.get('.role-sample').text()).toContain('4.2s')
+    await wrapper.get('.sample-play').trigger('click')
+    expect(wrapper.find('.role-sample').exists()).toBe(true)
+    api.selectRoleSample.mockResolvedValueOnce(cloned)
+    api.getProject.mockResolvedValueOnce(detail({ roles: [role(), cloned] }))
+    await wrapper.get('.sample-use').trigger('click')
+    await flushPromises()
+    expect(api.selectRoleSample).toHaveBeenCalledWith('r-design', { sampleId: 's1' })
+    expect(wrapper.find('.role-sample').exists()).toBe(false)
   })
 
   it('manages roles: create, update and remove', async () => {

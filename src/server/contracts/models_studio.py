@@ -15,7 +15,7 @@ from studio.params import StudioEmotion, StudioInlineTag, StudioLineParams
 VoiceMode = Literal["preset", "voicedesign", "voiceclone"]
 LineKind = Literal["narration", "dialogue"]
 LineStatus = Literal["pending", "ok", "stale", "failed"]
-JobStatus = Literal["queued", "running", "done", "part", "failed"]
+JobStatus = Literal["queued", "running", "done", "part", "failed", "cancelled"]
 
 
 class StudioRole(BaseModel):
@@ -30,6 +30,7 @@ class StudioRole(BaseModel):
     driverId: str
     voiceId: str
     voiceDescription: str
+    source: Literal["user", "llm"] = "user"
     locked: bool
     createdAt: str
     updatedAt: str
@@ -44,6 +45,7 @@ class StudioLine(BaseModel):
     kind: LineKind
     text: str
     roleId: str | None
+    roleSource: str = ""
     params: StudioLineParams
     locked: bool
     status: LineStatus
@@ -228,6 +230,7 @@ class StudioExport(BaseModel):
     format: Literal["mp3", "wav"]
     fileName: str
     downloadUrl: str
+    srtUrl: str
     durationMs: int
     lineCount: int
     createdAt: str
@@ -247,10 +250,76 @@ class StudioEmotionTagsResponse(BaseModel):
     groups: list[StudioEmotionTagGroup]
 
 
+class StudioLabelBody(BaseModel):
+    model_config = ConfigDict(title="StudioLabelBody")
+
+    lineIds: list[str] | None = None
+
+
+class StudioLabelFailure(BaseModel):
+    model_config = ConfigDict(title="StudioLabelFailure")
+
+    lineId: str
+    reason: str
+
+
+class StudioLabelResult(BaseModel):
+    model_config = ConfigDict(title="StudioLabelResult")
+
+    updated: int
+    createdRoles: list[StudioRole]
+    failed: list[StudioLabelFailure]
+    skippedLocked: int = 0
+
+
+class StudioSample(BaseModel):
+    model_config = ConfigDict(title="StudioSample")
+
+    sampleId: str
+    audioUrl: str
+    durationMs: int
+
+
+class StudioSamplesResponse(BaseModel):
+    model_config = ConfigDict(title="StudioSamplesResponse")
+
+    roleId: str
+    samples: list[StudioSample]
+
+
+class StudioDesignSamplesBody(BaseModel):
+    model_config = ConfigDict(title="StudioDesignSamplesBody")
+
+    count: int = Field(default=3, ge=1, le=5)
+    text: str = Field(default="", max_length=200)
+
+
+class StudioSelectSampleBody(BaseModel):
+    model_config = ConfigDict(title="StudioSelectSampleBody")
+
+    sampleId: str
+
+
+class StudioUploadSampleBody(BaseModel):
+    model_config = ConfigDict(title="StudioUploadSampleBody")
+
+    dataBase64: str = Field(max_length=12_000_000)
+    filename: str = Field(default="", max_length=120)
+
+
+class StudioCacheClearResult(BaseModel):
+    model_config = ConfigDict(title="StudioCacheClearResult")
+
+    removedFiles: int
+    freedBytes: int
+
+
 __all__ = [
     "LineKind",
     "LineStatus",
     "JobStatus",
+    "StudioCacheClearResult",
+    "StudioDesignSamplesBody",
     "StudioEmotion",
     "StudioEmotionTagGroup",
     "StudioEmotionTagsResponse",
@@ -260,6 +329,9 @@ __all__ = [
     "StudioJob",
     "StudioJobAccepted",
     "StudioJobError",
+    "StudioLabelBody",
+    "StudioLabelFailure",
+    "StudioLabelResult",
     "StudioLine",
     "StudioLineParams",
     "StudioLinePatchBody",
@@ -274,9 +346,13 @@ __all__ = [
     "StudioRole",
     "StudioRoleCreateBody",
     "StudioRolePatchBody",
+    "StudioSample",
+    "StudioSamplesResponse",
+    "StudioSelectSampleBody",
     "StudioSplitBody",
     "StudioTake",
     "StudioTimeline",
     "StudioTimelineLine",
+    "StudioUploadSampleBody",
     "VoiceMode",
 ]

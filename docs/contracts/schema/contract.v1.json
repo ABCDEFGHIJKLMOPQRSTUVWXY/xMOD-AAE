@@ -2363,6 +2363,43 @@
       "title": "StartAnalysisBody",
       "type": "object"
     },
+    "StudioCacheClearResult": {
+      "properties": {
+        "freedBytes": {
+          "title": "Freedbytes",
+          "type": "integer"
+        },
+        "removedFiles": {
+          "title": "Removedfiles",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "removedFiles",
+        "freedBytes"
+      ],
+      "title": "StudioCacheClearResult",
+      "type": "object"
+    },
+    "StudioDesignSamplesBody": {
+      "properties": {
+        "count": {
+          "default": 3,
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "StudioDesignSamplesBody",
+      "type": "object"
+    },
     "StudioEmotion": {
       "additionalProperties": false,
       "description": "情绪/风格：标签 + 强度 + 可选自由表演指导（导演式）。",
@@ -2467,6 +2504,10 @@
           "title": "Projectid",
           "type": "string"
         },
+        "srtUrl": {
+          "title": "Srturl",
+          "type": "string"
+        },
         "timeline": {
           "$ref": "#/$defs/StudioTimeline"
         }
@@ -2477,6 +2518,7 @@
         "format",
         "fileName",
         "downloadUrl",
+        "srtUrl",
         "durationMs",
         "lineCount",
         "createdAt",
@@ -2567,7 +2609,8 @@
             "running",
             "done",
             "part",
-            "failed"
+            "failed",
+            "cancelled"
           ],
           "title": "Status",
           "type": "string"
@@ -2625,6 +2668,79 @@
         "error"
       ],
       "title": "StudioJobError",
+      "type": "object"
+    },
+    "StudioLabelBody": {
+      "properties": {
+        "lineIds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lineids"
+        }
+      },
+      "title": "StudioLabelBody",
+      "type": "object"
+    },
+    "StudioLabelFailure": {
+      "properties": {
+        "lineId": {
+          "title": "Lineid",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineId",
+        "reason"
+      ],
+      "title": "StudioLabelFailure",
+      "type": "object"
+    },
+    "StudioLabelResult": {
+      "properties": {
+        "createdRoles": {
+          "items": {
+            "$ref": "#/$defs/StudioRole"
+          },
+          "title": "Createdroles",
+          "type": "array"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/$defs/StudioLabelFailure"
+          },
+          "title": "Failed",
+          "type": "array"
+        },
+        "skippedLocked": {
+          "default": 0,
+          "title": "Skippedlocked",
+          "type": "integer"
+        },
+        "updated": {
+          "title": "Updated",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "updated",
+        "createdRoles",
+        "failed"
+      ],
+      "title": "StudioLabelResult",
       "type": "object"
     },
     "StudioLine": {
@@ -2690,6 +2806,11 @@
             }
           ],
           "title": "Roleid"
+        },
+        "roleSource": {
+          "default": "",
+          "title": "Rolesource",
+          "type": "string"
         },
         "status": {
           "enum": [
@@ -3065,6 +3186,15 @@
           "title": "Projectid",
           "type": "string"
         },
+        "source": {
+          "default": "user",
+          "enum": [
+            "user",
+            "llm"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
         "updatedAt": {
           "title": "Updatedat",
           "type": "string"
@@ -3229,6 +3359,63 @@
       "title": "StudioRolePatchBody",
       "type": "object"
     },
+    "StudioSample": {
+      "properties": {
+        "audioUrl": {
+          "title": "Audiourl",
+          "type": "string"
+        },
+        "durationMs": {
+          "title": "Durationms",
+          "type": "integer"
+        },
+        "sampleId": {
+          "title": "Sampleid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sampleId",
+        "audioUrl",
+        "durationMs"
+      ],
+      "title": "StudioSample",
+      "type": "object"
+    },
+    "StudioSamplesResponse": {
+      "properties": {
+        "roleId": {
+          "title": "Roleid",
+          "type": "string"
+        },
+        "samples": {
+          "items": {
+            "$ref": "#/$defs/StudioSample"
+          },
+          "title": "Samples",
+          "type": "array"
+        }
+      },
+      "required": [
+        "roleId",
+        "samples"
+      ],
+      "title": "StudioSamplesResponse",
+      "type": "object"
+    },
+    "StudioSelectSampleBody": {
+      "properties": {
+        "sampleId": {
+          "title": "Sampleid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sampleId"
+      ],
+      "title": "StudioSelectSampleBody",
+      "type": "object"
+    },
     "StudioSplitBody": {
       "properties": {
         "text": {
@@ -3363,6 +3550,26 @@
         "endMs"
       ],
       "title": "StudioTimelineLine",
+      "type": "object"
+    },
+    "StudioUploadSampleBody": {
+      "properties": {
+        "dataBase64": {
+          "maxLength": 12000000,
+          "title": "Database64",
+          "type": "string"
+        },
+        "filename": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Filename",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataBase64"
+      ],
+      "title": "StudioUploadSampleBody",
       "type": "object"
     },
     "TakeoverBody": {
@@ -3739,6 +3946,12 @@
     "settings_VoiceInfo": {
       "$ref": "#/$defs/VoiceInfo"
     },
+    "studio_StudioCacheClearResult": {
+      "$ref": "#/$defs/StudioCacheClearResult"
+    },
+    "studio_StudioDesignSamplesBody": {
+      "$ref": "#/$defs/StudioDesignSamplesBody"
+    },
     "studio_StudioEmotion": {
       "$ref": "#/$defs/StudioEmotion"
     },
@@ -3765,6 +3978,15 @@
     },
     "studio_StudioJobError": {
       "$ref": "#/$defs/StudioJobError"
+    },
+    "studio_StudioLabelBody": {
+      "$ref": "#/$defs/StudioLabelBody"
+    },
+    "studio_StudioLabelFailure": {
+      "$ref": "#/$defs/StudioLabelFailure"
+    },
+    "studio_StudioLabelResult": {
+      "$ref": "#/$defs/StudioLabelResult"
     },
     "studio_StudioLine": {
       "$ref": "#/$defs/StudioLine"
@@ -3808,6 +4030,15 @@
     "studio_StudioRolePatchBody": {
       "$ref": "#/$defs/StudioRolePatchBody"
     },
+    "studio_StudioSample": {
+      "$ref": "#/$defs/StudioSample"
+    },
+    "studio_StudioSamplesResponse": {
+      "$ref": "#/$defs/StudioSamplesResponse"
+    },
+    "studio_StudioSelectSampleBody": {
+      "$ref": "#/$defs/StudioSelectSampleBody"
+    },
     "studio_StudioSplitBody": {
       "$ref": "#/$defs/StudioSplitBody"
     },
@@ -3819,6 +4050,9 @@
     },
     "studio_StudioTimelineLine": {
       "$ref": "#/$defs/StudioTimelineLine"
+    },
+    "studio_StudioUploadSampleBody": {
+      "$ref": "#/$defs/StudioUploadSampleBody"
     }
   },
   "required": [
@@ -3906,6 +4140,15 @@
     "studio_StudioExport",
     "studio_StudioEmotionTagGroup",
     "studio_StudioEmotionTagsResponse",
+    "studio_StudioLabelBody",
+    "studio_StudioLabelFailure",
+    "studio_StudioLabelResult",
+    "studio_StudioSample",
+    "studio_StudioSamplesResponse",
+    "studio_StudioDesignSamplesBody",
+    "studio_StudioSelectSampleBody",
+    "studio_StudioUploadSampleBody",
+    "studio_StudioCacheClearResult",
     "events_SseEventPayloads"
   ],
   "title": "ContractDocument",

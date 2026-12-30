@@ -10,18 +10,22 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from ..auth import require_token
 from ..contracts import (
     ContractError,
     ErrorCode,
     OkResponse,
+    StudioCacheClearResult,
+    StudioDesignSamplesBody,
     StudioEmotionTagsResponse,
     StudioExport,
     StudioExportBody,
     StudioJob,
     StudioJobAccepted,
+    StudioLabelBody,
+    StudioLabelResult,
     StudioLine,
     StudioLinePatchBody,
     StudioLineTakesResponse,
@@ -34,7 +38,11 @@ from ..contracts import (
     StudioRole,
     StudioRoleCreateBody,
     StudioRolePatchBody,
+    StudioSample,
+    StudioSamplesResponse,
+    StudioSelectSampleBody,
     StudioSplitBody,
+    StudioUploadSampleBody,
 )
 from ..deps import get_studio_service
 
@@ -89,6 +97,11 @@ def split_project(project_id: str, body: StudioSplitBody):
     return _call(get_studio_service().split_project, project_id, body.text)
 
 
+@router.post("/projects/{project_id}/label", response_model=StudioLabelResult)
+def label_project(project_id: str, body: StudioLabelBody):
+    return _call(get_studio_service().label_project, project_id, body.lineIds)
+
+
 # ── 角色 ────────────────────────────────────────────────────────
 @router.post("/projects/{project_id}/roles", response_model=StudioRole)
 def create_role(project_id: str, body: StudioRoleCreateBody):
@@ -114,6 +127,31 @@ def patch_role(role_id: str, body: StudioRolePatchBody):
 def delete_role(role_id: str):
     _call(get_studio_service().delete_role, role_id)
     return {"ok": True}
+
+
+@router.post("/roles/{role_id}/design-samples", response_model=StudioSamplesResponse)
+def design_samples(role_id: str, body: StudioDesignSamplesBody):
+    return _call(
+        get_studio_service().generate_role_samples,
+        role_id,
+        count=body.count,
+        text=body.text,
+    )
+
+
+@router.post("/roles/{role_id}/upload-sample", response_model=StudioSample)
+def upload_sample(role_id: str, body: StudioUploadSampleBody):
+    return _call(
+        get_studio_service().upload_role_sample,
+        role_id,
+        data_base64=body.dataBase64,
+        filename=body.filename,
+    )
+
+
+@router.post("/roles/{role_id}/select-sample", response_model=StudioRole)
+def select_sample(role_id: str, body: StudioSelectSampleBody):
+    return _call(get_studio_service().select_role_sample, role_id, body.sampleId)
 
 
 # ── 行 ──────────────────────────────────────────────────────────
@@ -160,6 +198,16 @@ def get_job(job_id: str):
     return _call(get_studio_service().get_job, job_id)
 
 
+@router.delete("/jobs/{job_id}", response_model=StudioJob)
+def cancel_job(job_id: str):
+    return _call(get_studio_service().cancel_job, job_id)
+
+
+@router.delete("/cache", response_model=StudioCacheClearResult)
+def clear_cache():
+    return _call(get_studio_service().clear_cache)
+
+
 # ── 导出 ────────────────────────────────────────────────────────
 @router.post("/projects/{project_id}/export", response_model=StudioExport)
 def export_project(project_id: str, body: StudioExportBody):
@@ -200,3 +248,22 @@ def export_download(export_id: str):
         filename=filename,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/exports/{export_id}/srt")
+def export_srt(export_id: str):
+    filename, content = _call(get_studio_service().export_srt, export_id)
+    return Response(
+        content=content,
+        media_type="application/x-subrip; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/samples/{sample_id}/audio")
+def sample_audio(sample_id: str):
+    path = _call(get_studio_service().sample_audio_path, sample_id)
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
